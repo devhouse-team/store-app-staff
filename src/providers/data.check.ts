@@ -157,6 +157,11 @@ const s = await dp.getOne({ resource: "settings", id: "main" });
 assert.equal((s.data as any).vatRate, 12);
 await dp.update({ resource: "settings", id: "main", variables: { legalName: "ТОО Т", vatRate: 16, supportEmail: "" } });
 assert.deepEqual(calls.at(-1)!.body, { vat_rate: 16, support_email: null, shop_requisites: { name: "ТОО Т", bin: "1", bik: "KZ" } });
+assert.deepEqual((s.data as any).quickDays, []);
+await dp.update({ resource: "settings", id: "main", variables: { slotDaysAhead: 30, quickDays: [7, 1] } });
+assert.deepEqual(calls.at(-1)!.body, { slot_days_ahead: 30, delivery_quick_days: [1, 7] });
+await dp.update({ resource: "settings", id: "main", variables: { quickDays: [] } });
+assert.deepEqual(calls.at(-1)!.body, { delivery_quick_days: null });
 
 // --- the rest: query mapping only
 reset({ "GET /api/v1/admin/customers": page([]), "GET /api/v1/admin/customers/wholesale-requests": page([]), "GET /api/v1/admin/audit": page([]),

@@ -312,6 +312,7 @@ const resources: Record<string, Res> = {
       transferRecipient: s.transfer_requisites?.recipient ?? null, kaspiPhone: s.transfer_requisites?.kaspi_phone ?? null,
       card: s.transfer_requisites?.card ?? null, pickupAddress: s.pickup_address ?? null, pickupHours: s.pickup_hours ?? null,
       supportPhone: s.support_phone ?? null, supportEmail: s.support_email ?? null, supportTelegram: s.support_telegram ?? null,
+      slotDaysAhead: s.slot_days_ahead ?? null, quickDays: s.delivery_quick_days ?? [],
     }),
     getOne: () => api("GET", "/admin/settings"),
     // PUT is partial by top-level key, but a nested object replaces the stored one → merge with the current value.
@@ -323,6 +324,9 @@ const resources: Record<string, Res> = {
       const body: Vars = rename(v, {
         vatRate: ["vat_rate"], pickupAddress: ["pickup_address", empty], pickupHours: ["pickup_hours", empty],
         supportPhone: ["support_phone", empty], supportEmail: ["support_email", empty], supportTelegram: ["support_telegram", empty],
+        slotDaysAhead: ["slot_days_ahead"],
+        // empty list → null = server default [1, 2, 7]
+        quickDays: ["delivery_quick_days", (a?: number[]) => (a?.length ? [...a].sort((x, y) => x - y) : null)],
       });
       if (Object.keys(req).length) body.shop_requisites = { ...cur.shop_requisites, ...req };
       if (Object.keys(tr).length) body.transfer_requisites = { ...cur.transfer_requisites, ...tr };

@@ -1,12 +1,17 @@
 import { useForm } from "@refinedev/antd";
-import { Button, Card, Col, Form, Input, InputNumber, Row } from "antd";
+import { Button, Card, Col, Form, Input, InputNumber, Row, Select } from "antd";
 import type { Settings } from "../../types";
 import { PHONE_RULE } from "../couriers";
+
+const DAY_NAMES: Record<number, string> = { 0: "сегодня", 1: "завтра", 2: "послезавтра", 7: "через неделю", 14: "через 2 недели" };
+const DAY_OPTIONS = Array.from({ length: 60 }, (_, d) => ({ value: d, label: DAY_NAMES[d] ? `${d} — ${DAY_NAMES[d]}` : String(d) }));
 
 const req = (message: string) => ({ required: true, whitespace: true, message });
 
 export const SettingsPage = () => {
-  const { formProps, saveButtonProps } = useForm<Settings>({ resource: "settings", id: "main", action: "edit", redirect: false });
+  const { formProps, saveButtonProps, form } = useForm<Settings>({ resource: "settings", id: "main", action: "edit", redirect: false });
+  const horizon = Form.useWatch("slotDaysAhead", form) ?? 30;
+  const tooFar = (Form.useWatch("quickDays", form) ?? []).filter((d: number) => d >= horizon);
   return (
     <Form {...formProps} layout="vertical">
       <Row gutter={[16, 16]}>
@@ -45,6 +50,18 @@ export const SettingsPage = () => {
             </Form.Item>
             <Form.Item label="Telegram" name="supportTelegram">
               <Input placeholder="@tolyq_support" />
+            </Form.Item>
+          </Card>
+          <Card size="small" title="Дата доставки" style={{ marginTop: 16 }}>
+            <Form.Item label="Сколько дней вперёд можно выбрать дату доставки" name="slotDaysAhead"
+              extra="Включая сегодня. Пусто — 30 дней.">
+              <InputNumber min={1} max={60} precision={0} placeholder="30" />
+            </Form.Item>
+            <Form.Item label="Быстрые варианты даты" name="quickDays"
+              extra={`В днях от сегодня: 1 = завтра, 7 = через неделю. До 6 вариантов. Пусто — 1, 2, 7.${
+                tooFar.length ? ` Не будут показаны (дальше ${horizon} дн.): ${tooFar.join(", ")}.` : ""}`}
+              validateStatus={tooFar.length ? "warning" : undefined}>
+              <Select mode="multiple" maxCount={6} options={DAY_OPTIONS} placeholder="1, 2, 7" />
             </Form.Item>
           </Card>
         </Col>

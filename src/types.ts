@@ -268,6 +268,8 @@ export interface Settings {
   supportPhone: string | null;
   supportEmail: string | null;
   supportTelegram: string | null;
+  slotDaysAhead: number | null; // calendar horizon: today .. today+N-1; null → server default 30
+  quickDays: number[]; // checkout quick-pick offsets from today; [] → server default [1, 2, 7]
 }
 
 export type ReceiptStatus = "draft" | "posted";
