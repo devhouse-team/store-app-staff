@@ -3,8 +3,9 @@ import { CreateButton, DeleteButton, EditButton, List, useTable } from "@refined
 import { Form, Select, Space, Switch, Table, Tag } from "antd";
 import { Link } from "react-router";
 import type { Category, Condition, Customer, Product } from "../../types";
-import { CONDITION_SCOPE, CONDITION_TYPE, MODE, date, options, tenge } from "../../lib/format";
+import { CONDITION_SCOPE, CONDITION_TYPE, MODE, options, tenge } from "../../lib/format";
 import { Preview } from "./PreviewCard";
+import { period } from "./period";
 
 export { ConditionCreate, ConditionEdit } from "./ConditionForm";
 
@@ -17,13 +18,6 @@ const value = (c: Condition) =>
     : c.type === "min_order_volume" ? `${c.value} ед.`
     : tenge(c.value);
 
-const period = (c: Condition) => {
-  if (!c.startsAt && !c.endsAt) return "Бессрочно";
-  const now = Date.now();
-  const tag = c.endsAt && Date.parse(c.endsAt) < now ? <Tag>истекло</Tag>
-    : c.startsAt && Date.parse(c.startsAt) > now ? <Tag color="blue">не началось</Tag> : null;
-  return <Space size={4} wrap><span>{c.startsAt ? `с ${date(c.startsAt)}` : ""} {c.endsAt ? `до ${date(c.endsAt)}` : ""}</span>{tag}</Space>;
-};
 
 export const ConditionList = () => {
   const { tableProps, searchFormProps } = useTable<Condition, never, Search>({
@@ -61,7 +55,9 @@ export const ConditionList = () => {
       </Form>
       <Table {...tableProps} dataSource={rows} rowKey="id" size="small" scroll={{ x: true }} pagination={false}>
         <Table.Column<Condition> dataIndex="scope" title="Приоритет" align="right" render={(s: Condition["scope"]) => PRIORITY[s]} />
-        <Table.Column<Condition> dataIndex="name" title="Название" render={(v, c) => <Link to={`/conditions/${c.id}/edit`}>{v}</Link>} />
+        <Table.Column<Condition> dataIndex="name" title="Название" render={(v, c) => (
+          <Space size={4} wrap><Link to={`/conditions/${c.id}/edit`}>{v}</Link>{c.isHotDeal && <Tag color="volcano">горячая</Tag>}</Space>
+        )} />
         <Table.Column<Condition> dataIndex="type" title="Тип" render={(t: Condition["type"]) => CONDITION_TYPE[t]} />
         <Table.Column<Condition> title="Значение" align="right" render={(_, c) => <span style={{ whiteSpace: "nowrap" }}>{value(c)}</span>} />
         <Table.Column<Condition> title="На что" render={(_, c) =>

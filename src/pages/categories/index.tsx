@@ -1,12 +1,13 @@
 import { DeleteButton, List, useModalForm } from "@refinedev/antd";
 import { useList } from "@refinedev/core";
-import { DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
-import { Button, Form, Input, Modal, Space, Table, Tooltip, TreeSelect } from "antd";
+import { DeleteOutlined, EditOutlined, PictureOutlined, PlusOutlined } from "@ant-design/icons";
+import { App, Avatar, Button, Form, Input, Modal, Space, Table, Tooltip, TreeSelect } from "antd";
 import type { FormProps, ModalProps } from "antd";
+import { ImageField } from "../../components/ImageField";
 import type { Category, Product } from "../../types";
 import { MAX_DEPTH, buildTree, depthOf, descendantIds, heightOf } from "./tree";
 
-type Values = { name: string; parentId?: string | null };
+type Values = { name: string; parentId?: string | null; imageUrl?: string | File | null };
 
 const CategoryModal = ({
   modalProps,
@@ -34,7 +35,7 @@ const CategoryModal = ({
       <Form
         {...formProps}
         layout="vertical"
-        onFinish={(v) => formProps.onFinish?.({ name: v.name.trim(), parentId: v.parentId ?? null })}
+        onFinish={(v) => formProps.onFinish?.({ name: v.name.trim(), parentId: v.parentId ?? null, imageUrl: v.imageUrl ?? null })}
       >
         <Form.Item label="Название" name="name" rules={[{ required: true, whitespace: true, message: "Введите название" }]}>
           <Input maxLength={80} />
@@ -45,6 +46,9 @@ const CategoryModal = ({
           extra={`Не более ${MAX_DEPTH} уровней вложенности. Пусто — категория верхнего уровня.`}
         >
           <TreeSelect treeData={treeData} allowClear treeDefaultExpandAll placeholder="Верхний уровень" />
+        </Form.Item>
+        <Form.Item label="Фото" name="imageUrl">
+          <ImageField maxMb={10} alt="Фото категории" hint="JPEG, PNG или WebP, до 10 МБ. Показывается на плитке каталога в приложении. Сохраняется вместе с категорией." />
         </Form.Item>
       </Form>
     </Modal>
@@ -59,10 +63,15 @@ export const CategoryList = () => {
   const counts = new Map<string, number>();
   prodRes.data.forEach((p) => counts.set(p.categoryId, (counts.get(p.categoryId) ?? 0) + 1));
 
+  const { message } = App.useApp();
   const create = useModalForm<Category, never, Values>({
     resource: "categories",
     action: "create",
     syncWithLocation: false,
+    onMutationSuccess: ({ data }) => {
+      const err = (data as { imageError?: string }).imageError;
+      if (err) message.warning(`Категория создана, но фото не загружено: ${err}`);
+    },
   });
   const edit = useModalForm<Category, never, Values>({
     resource: "categories",
@@ -91,6 +100,7 @@ export const CategoryList = () => {
         expandable={{ defaultExpandAllRows: true }}
         locale={{ emptyText: "Категорий пока нет" }}
         columns={[
+          { title: "Фото", key: "image", width: 56, render: (_, c) => <Avatar shape="square" size={32} src={c.imageUrl ?? undefined} icon={<PictureOutlined />} alt="" /> },
           { title: "Название", dataIndex: "name" },
           { title: "Уровень", key: "depth", width: 90, render: (_, c) => depthOf(cats, c.id) },
           { title: "Товаров", key: "count", width: 90, align: "right", render: (_, c) => counts.get(c.id) ?? 0 },

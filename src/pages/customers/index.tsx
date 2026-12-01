@@ -4,6 +4,7 @@ import { Button, Card, Checkbox, Descriptions, Empty, Form, Input, Popconfirm, S
 import { PlusOutlined } from "@ant-design/icons";
 import { Link } from "react-router";
 import type { Condition, Customer, Order, WholesaleRequest } from "../../types";
+import { LoyaltyCard } from "./Loyalty";
 import { CONDITION_TYPE, MODE, ORDER_STATUS, WHOLESALE_STATUS, date, dateTime, options, tenge } from "../../lib/format";
 
 type Search = { q?: string; mode?: string; isNew?: boolean; blocked?: boolean };
@@ -120,6 +121,8 @@ export const CustomerShow = () => {
               {c.bin && <Descriptions.Item label="БИН/ИИН"><span className="num">{c.bin}</span></Descriptions.Item>}
             </Descriptions>
           </Card>
+
+          <LoyaltyCard c={c} />
 
           <Card size="small" title="История заказов">
             <Table<Order> dataSource={orders.data} loading={ordersQuery.isLoading} rowKey="id" size="small" scroll={{ x: true }}

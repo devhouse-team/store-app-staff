@@ -54,6 +54,8 @@ const PRODUCT_FIELDS: Record<string, [string, ((x: any) => unknown)?]> = {
   sku: ["sku"], name: ["name"], barcode: ["barcode", (x) => x || null], brand: ["brand"], categoryId: ["category_id", iid],
   description: ["description"], baseUnit: ["base_unit", (x) => UNIT_API[x] ?? x], isWeighed: ["is_weighted"], weightStep: ["weight_step"],
   isPerishable: ["is_perishable"], shelfLifeDays: ["shelf_life_days"], preorderAllowed: ["preorder_allowed"], hidden: ["is_active", (x) => !x],
+  // all-empty nutrition → null (the card hides the block)
+  nutrition: ["nutrition", (x) => (x && Object.values(x).some((n) => n != null && n !== "") ? x : null)],
 };
 
 const orderItem = (i: J) => ({
@@ -82,6 +84,44 @@ const receiptItem = (i: J) => ({
 });
 const orNull = (x: unknown) => (typeof x === "string" ? x.trim() : x) || null;
 
+// Settings keys added for app v2 (tips, express, loyalty, reviews, upsell): same name, camelCase in the UI.
+const V2_SETTINGS: Record<string, [string]> = {
+  courierEtaMinutes: ["courier_eta_minutes"], dealStockLeftThreshold: ["deal_stock_left_threshold"], reviewsPremoderation: ["reviews_premoderation"],
+  upsellProductIds: ["upsell_product_ids"], tipPresets: ["tip_presets"], tipMax: ["tip_max"], expressHours: ["express_hours"],
+  loyaltyPointsPerAmount: ["loyalty_points_per_amount"], loyaltyEarnModes: ["loyalty_earn_modes"], loyaltyTiers: ["loyalty_tiers"],
+  referralRewardAmount: ["referral_reward_amount"], referralRefereeDiscount: ["referral_referee_discount"],
+};
+
+/** texts: { ru: {...}, kk: {...} } as the forms hold it; a locale with no filled field is dropped (kk falls back to ru). */
+const texts = (t: Vars | undefined) =>
+  t && Object.fromEntries(Object.entries(t).filter(([, x]) => x && Object.values(x).some((s) => typeof s === "string" && s.trim())));
+const bannerApi = (v: Vars) => ({
+  ...rename(v, {
+    background: ["background", orNull], action: ["action"], actionValue: ["action_value", orNull], mode: ["mode"], startsAt: ["starts_at"],
+    endsAt: ["ends_at"], sortOrder: ["sort_order"], active: ["is_active"],
+  }),
+  ...("texts" in v && { texts: texts(v.texts) }),
+  ...("imageUrl" in v && !v.imageUrl && { image_url: null }), // cleared; a File goes through the upload endpoint
+});
+const collectionApi = (v: Vars) => ({
+  ...rename(v, { emoji: ["emoji", orNull], mode: ["mode"], sortOrder: ["sort_order"], active: ["is_active"] }),
+  ...("texts" in v && { texts: texts(v.texts) }),
+});
+const syncMembers = async (c: J, v: Vars) =>
+  v.productIds ? api<J>("PUT", `/admin/catalog/collections/${c.id}/products`, { body: { product_ids: v.productIds.map(Number) } }) : c;
+const recipeApi = (v: Vars) => ({
+  ...rename(v, { minutes: ["minutes"], kcal: ["kcal"], sortOrder: ["sort_order"], active: ["is_active"] }),
+  ...("texts" in v && { texts: texts(v.texts) }),
+  ...(v.items && { items: v.items.map((i: Vars) => ({ pack_id: Number(i.packId), quantity: String(i.quantity) })) }),
+});
+/** POST <base>/<id>/image when the form picked a File; the endpoint returns the updated record. */
+const uploadImage = async (base: string, rec: J, v: Vars) => {
+  if (!(v.imageUrl instanceof File)) return rec;
+  const form = new FormData();
+  form.append("file", v.imageUrl);
+  return api<J>("POST", `${base}/${rec.id}/image`, { body: form });
+};
+
 const resources: Record<string, Res> = {
   suppliers: {
     path: "/admin/suppliers",
@@ -104,8 +144,23 @@ const resources: Record<string, Res> = {
   categories: {
     path: "/admin/catalog/categories",
     unpaged: true,
-    toUi: (c) => ({ id: String(c.id), name: c.name, parentId: sid(c.parent_id) }),
-    toApi: (v) => rename(v, { name: ["name"], parentId: ["parent_id", iid] }),
+    toUi: (c) => ({ id: String(c.id), name: c.name, parentId: sid(c.parent_id), imageUrl: c.image_url ?? null, imageError: c.imageError }),
+    toApi: (v) => rename(v, { name: ["name"], parentId: ["parent_id", iid] }), // never image_url (contract)
+    // No GET /categories/{id} in the API: read the row from the list.
+    getOne: async (id) => (await api<J[]>("GET", "/admin/catalog/categories")).find((c) => String(c.id) === id) ?? null,
+    create: async (v) => {
+      const c = await api<J>("POST", "/admin/catalog/categories", { body: rename(v, { name: ["name"], parentId: ["parent_id", iid] }) });
+      // The category already exists: an upload failure must not fail the create (retrying would duplicate it).
+      try {
+        return await syncCategoryImage(c, v);
+      } catch (e) {
+        return { ...c, imageError: (e as { message?: string }).message ?? "Ошибка загрузки" };
+      }
+    },
+    update: async (id, v) => {
+      const c = await api<J>("PATCH", `/admin/catalog/categories/${id}`, { body: rename(v, { name: ["name"], parentId: ["parent_id", iid] }) });
+      return syncCategoryImage(c, v);
+    },
   },
   products: {
     path: "/admin/catalog/products",
@@ -115,6 +170,7 @@ const resources: Record<string, Res> = {
       description: p.description, baseUnit: UNIT[p.base_unit] ?? p.base_unit, isWeighed: p.is_weighted, weightStep: num(p.weight_step),
       isPerishable: p.is_perishable, shelfLifeDays: p.shelf_life_days, preorderAllowed: p.preorder_allowed, hidden: !p.is_active,
       packs: (p.packs ?? []).filter((k: J) => k.is_active !== false).map(pack),
+      nutrition: p.nutrition ? Object.fromEntries(Object.entries(p.nutrition).map(([k, x]) => [k, num(x)])) : null,
     }),
     filters: {
       name: "q", sku: "q", barcode: "q",
@@ -174,6 +230,10 @@ const resources: Record<string, Res> = {
       slot: o.delivery_date ? dayjs(o.delivery_date).format("DD.MM.YYYY") : null, courierId: sid(o.courier?.id ?? o.courier_id),
       paymentId: sid(o.payment_id), expectedDate: o.expected_date, cancelReason: o.cancel_reason ?? null, comment: o.comment ?? null,
       invoiceId: sid(o.invoice?.id), invoiceNumber: o.invoice?.number ?? null, invoiceUrl: o.invoice?.url ?? null,
+      etaAt: o.eta_at ?? null, etaMinutes: o.eta_minutes ?? null, isExpress: !!o.is_express, expressFee: num(o.express_fee) ?? 0,
+      tipAmount: num(o.tip_amount) ?? 0, promoCode: o.promo_code ?? null, promoDiscount: num(o.promo_discount) ?? 0,
+      walletApplied: num(o.wallet_applied) ?? 0, courierVehicle: o.courier?.vehicle ?? null,
+      statusHistory: (o.status_history ?? []).map((e: J) => ({ status: e.status, at: e.at })),
     }),
     filters: {
       status: (v) => ["status", Array.isArray(v) ? v[0] : v],
@@ -187,6 +247,9 @@ const resources: Record<string, Res> = {
       if (v.items) out = await api("PATCH", `${path}/items`, { body: { items: v.items } });
       if ("expectedDate" in v && v.expectedDate) out = await api("POST", `${path}/expected-date`, { body: { expected_date: v.expectedDate } });
       if ("courierId" in v) out = await api("POST", `${path}/courier`, { body: { courier_id: iid(v.courierId) } });
+      // exactly one of eta_minutes / eta_at; the server pushes the new ETA to the customer
+      if (v.etaMinutes != null) out = await api("POST", `${path}/eta`, { body: { eta_minutes: v.etaMinutes } });
+      else if (v.etaAt) out = await api("POST", `${path}/eta`, { body: { eta_at: v.etaAt } });
       if (v.status) out = await api("POST", `${path}/status`, { body: { status: v.status, reason: v.cancelReason ?? null } });
       if (v.paymentStatus) {
         const paymentId = v.paymentId ?? (await api<J>("GET", path)).payment_id;
@@ -236,7 +299,7 @@ const resources: Record<string, Res> = {
         id: String(c.id), name: c.name, type: COND_TYPE_UI[c.type] ?? c.type, value: num(c.value),
         target: t?.target_type ?? "all", targetId: sid(t?.category_id ?? t?.product_id), scope: c.scope, scopeMode: c.mode,
         scopeCustomerId: sid(c.customer_id), startsAt: c.starts_at, endsAt: c.ends_at, enabled: c.is_active,
-        priority: c.priority, targets: c.targets,
+        priority: c.priority, targets: c.targets, isHotDeal: !!c.is_hot_deal,
       };
     },
     toApi: (v) => {
@@ -246,7 +309,7 @@ const resources: Record<string, Res> = {
       return {
         name: v.name, type: COND_TYPE[v.type as ConditionType] ?? v.type, scope: v.scope, mode: v.scope === "mode" ? v.scopeMode : null,
         customer_id: v.scope === "customer" ? iid(v.scopeCustomerId) : null, value: v.value ?? null, priority: v.priority ?? 0,
-        is_active: !!v.enabled, starts_at: v.startsAt ?? null, ends_at: v.endsAt ?? null,
+        is_active: !!v.enabled, is_hot_deal: !!v.isHotDeal, starts_at: v.startsAt ?? null, ends_at: v.endsAt ?? null,
         targets: same
           ? v.targets.map((x: J) => ({ target_type: x.target_type, category_id: x.category_id, product_id: x.product_id }))
           : v.target && v.target !== "all" && v.targetId
@@ -265,9 +328,11 @@ const resources: Record<string, Res> = {
     toUi: (z) => ({
       id: String(z.id), name: z.name, localities: z.localities ?? [], fee: num(z.fee) ?? 0, freeFrom: num(z.free_from),
       minOrder: num(z.min_order_amount), active: z.is_active ?? true,
+      expressEnabled: !!z.express_enabled, expressFee: num(z.express_fee), expressEtaMinutes: z.express_eta_minutes ?? null,
     }),
     toApi: (v) => rename(v, {
       name: ["name"], localities: ["localities"], fee: ["fee"], freeFrom: ["free_from"], minOrder: ["min_order_amount"], active: ["is_active"],
+      expressEnabled: ["express_enabled"], expressFee: ["express_fee"], expressEtaMinutes: ["express_eta_minutes"],
     }),
   },
   delivery_slots: {
@@ -280,9 +345,85 @@ const resources: Record<string, Res> = {
   },
   couriers: {
     path: "/admin/delivery/couriers",
-    toUi: (c) => ({ id: String(c.id), name: c.name, phone: c.phone, active: c.is_active ?? true }),
-    toApi: (v) => rename(v, { name: ["name"], phone: ["phone"], active: ["is_active"] }),
+    toUi: (c) => ({ id: String(c.id), name: c.name, phone: c.phone, vehicle: c.vehicle ?? null, active: c.is_active ?? true }),
+    toApi: (v) => rename(v, { name: ["name"], phone: ["phone"], vehicle: ["vehicle", orNull], active: ["is_active"] }),
     filters: { active: "is_active" },
+  },
+  banners: {
+    path: "/admin/settings/banners",
+    unpaged: true,
+    toUi: (b) => ({
+      id: String(b.id), texts: b.texts ?? {}, imageUrl: b.image_url ?? null, background: b.background ?? null, action: b.action,
+      actionValue: b.action_value ?? null, mode: b.mode ?? null, startsAt: b.starts_at ?? null, endsAt: b.ends_at ?? null,
+      sortOrder: b.sort_order ?? 0, active: b.is_active, imageError: b.imageError,
+    }),
+    getOne: (id) => api<J>("GET", `/admin/settings/banners/${id}`),
+    create: async (v) => uploadImage("/admin/settings/banners", await api<J>("POST", "/admin/settings/banners", { body: bannerApi(v) }), v),
+    update: async (id, v) => uploadImage("/admin/settings/banners", await api<J>("PATCH", `/admin/settings/banners/${id}`, { body: bannerApi(v) }), v),
+  },
+  promo_codes: {
+    path: "/admin/pricing/promo-codes",
+    toUi: (p) => ({
+      id: String(p.id), code: p.code, kind: p.kind, value: num(p.value), maxDiscount: num(p.max_discount), minOrderAmount: num(p.min_order_amount),
+      mode: p.mode ?? null, firstOrderOnly: p.first_order_only, maxUses: p.max_uses ?? null, maxUsesPerCustomer: p.max_uses_per_customer,
+      startsAt: p.starts_at ?? null, endsAt: p.ends_at ?? null, active: p.is_active, createdAt: p.created_at,
+    }),
+    toApi: (v) => rename(v, {
+      code: ["code", (x) => x?.trim().toUpperCase()], kind: ["kind"], value: ["value"], maxDiscount: ["max_discount"], minOrderAmount: ["min_order_amount"],
+      mode: ["mode"], firstOrderOnly: ["first_order_only"], maxUses: ["max_uses"], maxUsesPerCustomer: ["max_uses_per_customer"],
+      startsAt: ["starts_at"], endsAt: ["ends_at"], active: ["is_active"],
+    }),
+    filters: { code: "q", active: "is_active" },
+  },
+  collections: {
+    path: "/admin/catalog/collections",
+    unpaged: true,
+    toUi: (c) => ({
+      id: String(c.id), texts: c.texts ?? {}, emoji: c.emoji ?? null, mode: c.mode ?? null, sortOrder: c.sort_order ?? 0, active: c.is_active,
+      productIds: (c.product_ids ?? []).map(String),
+    }),
+    // No GET /collections/{id}: read the row from the list.
+    getOne: async (id) => (await api<J[]>("GET", "/admin/catalog/collections")).find((c) => String(c.id) === id) ?? null,
+    // Fields and membership are separate endpoints; productIds (ordered) replaces the whole list.
+    create: async (v) => syncMembers(await api<J>("POST", "/admin/catalog/collections", { body: collectionApi(v) }), v),
+    update: async (id, v) => {
+      const body = collectionApi(v);
+      const c = Object.keys(body).length ? await api<J>("PATCH", `/admin/catalog/collections/${id}`, { body }) : { id };
+      return syncMembers(c, v);
+    },
+  },
+  recipes: {
+    path: "/admin/catalog/recipes",
+    toUi: (r) => ({
+      id: String(r.id), texts: r.texts ?? {}, imageUrl: r.image_url ?? null, minutes: r.minutes, kcal: r.kcal, sortOrder: r.sort_order ?? 0,
+      active: r.is_active, imageError: r.imageError,
+      items: (r.items ?? []).map((i: J) => ({
+        packId: String(i.pack_id), productId: String(i.product_id), productName: i.product_name, packName: i.pack_name, quantity: num(i.quantity),
+      })),
+    }),
+    filters: { active: "is_active" },
+    create: async (v) => {
+      const r = await api<J>("POST", "/admin/catalog/recipes", { body: recipeApi(v) });
+      try {
+        return await uploadImage("/admin/catalog/recipes", r, v); // the recipe exists: an upload error must not fail the create
+      } catch (e) {
+        return { ...r, imageError: (e as { message?: string }).message ?? "Ошибка загрузки" };
+      }
+    },
+    update: async (id, v) => {
+      let r = await api<J>("PATCH", `/admin/catalog/recipes/${id}`, { body: recipeApi(v) });
+      if ("imageUrl" in v && !v.imageUrl && r.image_url) r = await api<J>("DELETE", `/admin/catalog/recipes/${id}/image`);
+      return uploadImage("/admin/catalog/recipes", r, v);
+    },
+  },
+  reviews: {
+    path: "/admin/catalog/reviews",
+    toUi: (r) => ({
+      id: String(r.id), productId: String(r.product_id), customerId: String(r.customer_id), orderId: sid(r.order_id), authorName: r.author_name,
+      rating: r.rating, text: r.text ?? null, status: r.status, createdAt: r.created_at,
+    }),
+    toApi: (v) => rename(v, { status: ["status"] }),
+    filters: { status: (v) => ["status", Array.isArray(v) ? v[0] : v], productId: "product_id" },
   },
   audit_log: {
     path: "/admin/audit",
@@ -313,6 +454,8 @@ const resources: Record<string, Res> = {
       card: s.transfer_requisites?.card ?? null, pickupAddress: s.pickup_address ?? null, pickupHours: s.pickup_hours ?? null,
       supportPhone: s.support_phone ?? null, supportEmail: s.support_email ?? null, supportTelegram: s.support_telegram ?? null,
       slotDaysAhead: s.slot_days_ahead ?? null, quickDays: s.delivery_quick_days ?? [],
+      ...Object.fromEntries(Object.entries(V2_SETTINGS).map(([ui, [key]]) => [ui, s[key] ?? null])),
+      referralRewardAmount: num(s.referral_reward_amount), referralRefereeDiscount: num(s.referral_referee_discount),
     }),
     getOne: () => api("GET", "/admin/settings"),
     // PUT is partial by top-level key, but a nested object replaces the stored one → merge with the current value.
@@ -325,6 +468,7 @@ const resources: Record<string, Res> = {
         vatRate: ["vat_rate"], pickupAddress: ["pickup_address", empty], pickupHours: ["pickup_hours", empty],
         supportPhone: ["support_phone", empty], supportEmail: ["support_email", empty], supportTelegram: ["support_telegram", empty],
         slotDaysAhead: ["slot_days_ahead"],
+        ...V2_SETTINGS,
         // empty list → null = server default [1, 2, 7]
         quickDays: ["delivery_quick_days", (a?: number[]) => (a?.length ? [...a].sort((x, y) => x - y) : null)],
       });
@@ -375,6 +519,18 @@ const syncImage = async (p: J, v: Vars) => {
   }
   if ("imageUrl" in v && !v.imageUrl) for (const i of p.images ?? []) p = await api<J>("DELETE", path, { query: { key: i.key } });
   return p;
+};
+
+/** Category has one photo slot: a picked File replaces it (server deletes the old one), null clears it. */
+const syncCategoryImage = async (c: J, v: Vars) => {
+  const path = `/admin/catalog/categories/${c.id}/image`;
+  if (v.imageUrl instanceof File) {
+    const form = new FormData();
+    form.append("file", v.imageUrl);
+    return api<J>("POST", path, { body: form });
+  }
+  if ("imageUrl" in v && !v.imageUrl && c.image_url) return api<J>("DELETE", path);
+  return c;
 };
 
 const res = (name: string) => {

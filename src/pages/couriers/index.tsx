@@ -20,6 +20,9 @@ export const CourierList = () => {
       <Form.Item label="Телефон" name="phone" rules={[{ required: true, message: "Укажите телефон" }, PHONE_RULE]}>
         <Input inputMode="tel" placeholder="+7 700 123 45 67" />
       </Form.Item>
+      <Form.Item label="Машина" name="vehicle" extra="Марка и госномер — клиент видит их, когда заказ в пути">
+        <Input maxLength={100} placeholder="Toyota Camry · 123 ABC 02" />
+      </Form.Item>
       <Form.Item label="Активен" name="active" valuePropName="checked" initialValue>
         <Switch />
       </Form.Item>
@@ -31,6 +34,7 @@ export const CourierList = () => {
       <Table {...tableProps} rowKey="id" size="small" scroll={{ x: true }} pagination={false}>
         <Table.Column<Courier> dataIndex="name" title="Имя" />
         <Table.Column<Courier> dataIndex="phone" title="Телефон" render={(v: string) => <a href={`tel:${v.replace(/\s/g, "")}`}>{v}</a>} />
+        <Table.Column<Courier> dataIndex="vehicle" title="Машина" render={(v: string | null) => v ?? "—"} />
         <Table.Column<Courier>
           dataIndex="active"
           title="Активен"

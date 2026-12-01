@@ -8,6 +8,9 @@ import type { DeliverySlot, DeliveryZone, Settings } from "../../types";
 const DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"].map((label, value) => ({ label, value }));
 const money = { min: 0, step: 100, style: { width: "100%" }, addonAfter: "₸" } as const;
 
+// app v2 express fields (spec §7); not in types.ts yet.
+type Zone = DeliveryZone & { expressEnabled: boolean; expressFee: number | null; expressEtaMinutes: number | null };
+
 const ActiveSwitch = ({ resource, id, active, label }: { resource: string; id: string; active: boolean; label: string }) => {
   const { mutate } = useUpdate();
   return (
@@ -17,9 +20,9 @@ const ActiveSwitch = ({ resource, id, active, label }: { resource: string; id: s
 
 const Zones = () => {
   const resource = "delivery_zones";
-  const { tableProps } = useTable<DeliveryZone>({ resource, syncWithLocation: false, pagination: { mode: "off" } });
-  const create = useModalForm<DeliveryZone>({ resource, action: "create", syncWithLocation: false });
-  const edit = useModalForm<DeliveryZone>({ resource, action: "edit", syncWithLocation: false });
+  const { tableProps } = useTable<Zone>({ resource, syncWithLocation: false, pagination: { mode: "off" } });
+  const create = useModalForm<Zone>({ resource, action: "create", syncWithLocation: false });
+  const edit = useModalForm<Zone>({ resource, action: "edit", syncWithLocation: false });
   const fields = (
     <>
       <Form.Item label="Название зоны" name="name" rules={[{ required: true, whitespace: true, message: "Укажите название" }]}>
@@ -37,6 +40,23 @@ const Zones = () => {
       <Form.Item label="Минимальный заказ" name="minOrder" extra="Пусто — без минимума. Отдельный минимум для опта задаётся в «Условиях».">
         <InputNumber {...money} />
       </Form.Item>
+      <Form.Item label="Экспресс-доставка" name="expressEnabled" valuePropName="checked" initialValue={false} extra="Срочно, сегодня, без выбора слота — в часы экспресса из настроек">
+        <Switch />
+      </Form.Item>
+      <Form.Item noStyle dependencies={["expressEnabled"]}>
+        {({ getFieldValue }) =>
+          getFieldValue("expressEnabled") && (
+            <Space wrap>
+              <Form.Item label="Доплата за экспресс" name="expressFee" rules={[{ required: true, message: "Укажите доплату" }]}>
+                <InputNumber {...money} style={{ width: 180 }} />
+              </Form.Item>
+              <Form.Item label="Привезём за, мин" name="expressEtaMinutes" rules={[{ required: true, message: "Укажите время" }]}>
+                <InputNumber min={1} precision={0} style={{ width: 140 }} />
+              </Form.Item>
+            </Space>
+          )
+        }
+      </Form.Item>
       <Form.Item label="Активна" name="active" valuePropName="checked" initialValue>
         <Switch />
       </Form.Item>
@@ -51,6 +71,11 @@ const Zones = () => {
         <Table.Column<DeliveryZone> dataIndex="fee" title="Доставка" align="right" render={(v) => tenge(v)} />
         <Table.Column<DeliveryZone> dataIndex="freeFrom" title="Бесплатно от" align="right" render={(v) => tenge(v)} />
         <Table.Column<DeliveryZone> dataIndex="minOrder" title="Мин. заказ" align="right" render={(v) => tenge(v)} />
+        <Table.Column<Zone>
+          dataIndex="expressEnabled"
+          title="Экспресс"
+          render={(v: boolean, r) => (v ? `+${tenge(r.expressFee)} · ${r.expressEtaMinutes ?? "—"} мин` : "—")}
+        />
         <Table.Column<DeliveryZone> dataIndex="active" title="Активна" render={(v, r) => <ActiveSwitch resource={resource} id={r.id} active={v} label={r.name} />} />
         <Table.Column<DeliveryZone> title="" render={(_, r) => (
           <Space>

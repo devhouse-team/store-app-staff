@@ -28,6 +28,7 @@ const fromForm = ({ period, ...v }: Values): Omit<Condition, "id"> => {
     targetId: isDiscount && v.target !== "all" ? (v.targetId ?? null) : null,
     scopeMode: v.scope === "mode" ? v.scopeMode : null,
     scopeCustomerId: v.scope === "customer" ? v.scopeCustomerId : null,
+    isHotDeal: isDiscount && !!v.isHotDeal,
     startsAt: period?.[0]?.startOf("day").toISOString() ?? null,
     endsAt: period?.[1]?.endOf("day").toISOString() ?? null,
     enabled: !!v.enabled,
@@ -73,7 +74,7 @@ const ConditionForm = ({ action }: { action: "create" | "edit" }) => {
           <Input maxLength={120} />
         </Form.Item>
         <Form.Item name="type" label="Тип условия" rules={[{ required: true }]}>
-          <Select options={options(CONDITION_TYPE)} />
+          <Select options={options(CONDITION_TYPE)} onChange={() => form.setFieldValue("isHotDeal", false)} />
         </Form.Item>
 
         {type === "discount" && (
@@ -114,6 +115,21 @@ const ConditionForm = ({ action }: { action: "create" | "edit" }) => {
             )}
           </>
         )}
+
+        <Form.Item name="isHotDeal" label="Горячая скидка" valuePropName="checked" dependencies={["period", "scope", "target"]}
+          extra={type === "discount"
+            ? "Товар попадёт в раздел «Горячие скидки» приложения с таймером. Нужны: товар, дата окончания, область не «Клиент»."
+            : "Только для типа «Скидка, %»."}
+          rules={[({ getFieldValue }) => ({
+            validator: (_, on: boolean | undefined) =>
+              !on ? Promise.resolve()
+                : getFieldValue("target") !== "product" ? Promise.reject(new Error("Горячая скидка действует только на товар"))
+                : getFieldValue("scope") === "customer" ? Promise.reject(new Error("Горячая скидка не бывает персональной"))
+                : !getFieldValue("period")?.[1] ? Promise.reject(new Error("Укажите дату окончания в периоде действия"))
+                : Promise.resolve(),
+          })]}>
+          <Switch disabled={type !== "discount"} />
+        </Form.Item>
 
         <Form.Item name="scope" label="Для кого" extra="Приоритет: клиент → режим → общее. Условие того же типа с более высокой областью заменяет остальные.">
           <Radio.Group optionType="button" options={options(CONDITION_SCOPE)} />

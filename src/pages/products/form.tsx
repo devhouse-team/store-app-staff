@@ -1,14 +1,12 @@
 import { Create, Edit, useForm } from "@refinedev/antd";
 import { useList, type HttpError } from "@refinedev/core";
-import { DeleteOutlined, PlusOutlined, UploadOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import {
-  App,
   Button,
   Card,
   Checkbox,
   Col,
   Form,
-  Image,
   Input,
   InputNumber,
   Row,
@@ -17,10 +15,9 @@ import {
   Tooltip,
   TreeSelect,
   Typography,
-  Upload,
 } from "antd";
 import type { FormInstance, FormProps } from "antd";
-import { useEffect, useState } from "react";
+import { ImageField } from "../../components/ImageField";
 import type { Category, Pack, Product } from "../../types";
 import { categoryTreeData } from "../categories/tree";
 import { UNITS, VISIBILITY, emptyPack, hasRetail, hasWholesale, normalizePacks } from "./packs";
@@ -29,48 +26,16 @@ type PackValues = Omit<Pack, "id"> & { id?: string };
 // imageUrl: existing photo URL, a newly picked File (uploaded by the data provider after save) or null (remove).
 type Values = Omit<Product, "id" | "packs" | "imageUrl" | "imageKeys"> & { packs: PackValues[]; imageUrl: string | File | null };
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+// Spec §13: per 100 g, one decimal, kcal ≤ 900, grams ≤ 100.
+const NUTRITION = [
+  ["kcal", "Ккал", 900],
+  ["protein", "Белки, г", 100],
+  ["fat", "Жиры, г", 100],
+  ["carbs", "Углеводы, г", 100],
+  ["fiber", "Клетчатка, г", 100],
+] as const;
 
-const ImageField = ({ value, onChange }: { value?: string | File | null; onChange?: (v: File | null) => void }) => {
-  const { message } = App.useApp();
-  const [src, setSrc] = useState<string>();
-  useEffect(() => {
-    if (!(value instanceof File)) return setSrc(value ?? undefined);
-    const url = URL.createObjectURL(value);
-    setSrc(url);
-    return () => URL.revokeObjectURL(url);
-  }, [value]);
-  return (
-    <Space align="start" wrap>
-      {src ? <Image src={src} width={96} height={96} style={{ objectFit: "cover" }} alt="Фото товара" /> : null}
-      <Space direction="vertical" size={4}>
-        <Upload
-          accept="image/*"
-          showUploadList={false}
-          beforeUpload={(file) => {
-            if (file.size > MAX_IMAGE_BYTES) {
-              message.error("Файл больше 5 МБ");
-              return Upload.LIST_IGNORE;
-            }
-            onChange?.(file);
-            return false;
-          }}
-        >
-          <Button icon={<UploadOutlined />}>{value ? "Заменить фото" : "Загрузить фото"}</Button>
-        </Upload>
-        {value ? (
-          <Button size="small" type="link" danger onClick={() => onChange?.(null)} style={{ padding: 0 }}>
-            Удалить фото
-          </Button>
-        ) : null}
-        <Typography.Text type="secondary">Квадратное фото 1:1, от 800×800 px, до 5 МБ. Сохраняется вместе с товаром.</Typography.Text>
-      </Space>
-    </Space>
-  );
-};
-
-
-const PacksField = ({ form }: { form: FormInstance<Values> }) => (
+const PacksField =({ form }: { form: FormInstance<Values> }) => (
   <Form.List
     name="packs"
     rules={[
@@ -251,7 +216,7 @@ const ProductForm = ({
         </Col>
         <Col xs={24} md={12}>
           <Form.Item label="Фото" name="imageUrl">
-            <ImageField />
+            <ImageField maxMb={5} alt="Фото товара" hint="Квадратное фото 1:1, от 800×800 px, до 5 МБ. Сохраняется вместе с товаром." />
           </Form.Item>
         </Col>
         <Col xs={24}>
@@ -297,6 +262,18 @@ const ProductForm = ({
             <Checkbox>Скрыт из приложения</Checkbox>
           </Form.Item>
         </Col>
+      </Row>
+
+      <Typography.Title level={5}>Пищевая ценность на 100 г</Typography.Title>
+      <Typography.Paragraph type="secondary">Для жидкостей — на 100 мл. Можно заполнить не всё; пустой блок в приложении не показывается.</Typography.Paragraph>
+      <Row gutter={16}>
+        {NUTRITION.map(([key, label, max]) => (
+          <Col key={key} xs={12} sm={8} md={4}>
+            <Form.Item label={label} name={["nutrition", key]} rules={[{ type: "number", min: 0, max, message: `От 0 до ${max}` }]}>
+              <InputNumber min={0} max={max} precision={1} style={{ width: "100%" }} />
+            </Form.Item>
+          </Col>
+        ))}
       </Row>
 
       <Typography.Title level={5}>Фасовки и цены</Typography.Title>

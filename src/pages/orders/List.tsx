@@ -106,6 +106,7 @@ const OrderTable = () => {
                   <Tag color={ORDER_STATUS[r.status].color}>{ORDER_STATUS[r.status].label}</Tag>
                   <Tag color={MODE[r.mode].color}>{MODE[r.mode].label}</Tag>
                   <Tag color={PAYMENT_STATUS[r.paymentStatus].color}>{PAYMENT_STATUS[r.paymentStatus].label}</Tag>
+                  {r.isExpress && <Tag color="red">экспресс</Tag>}
                 </Space>
                 <Typography.Text>
                   {r.customerName} {r.isNewCustomer && <Tag color="blue">новый</Tag>}
@@ -147,7 +148,16 @@ const OrderTable = () => {
             </Space>
           )}
         />
-          <Table.Column<Order> dataIndex="fulfilment" title="Получение" render={(v: Order["fulfilment"]) => FULFILMENT[v]} />
+          <Table.Column<Order>
+            dataIndex="fulfilment"
+            title="Получение"
+            render={(v: Order["fulfilment"], r) => (
+              <Space size={4} wrap>
+                {FULFILMENT[v]}
+                {r.isExpress && <Tag color="red">экспресс</Tag>}
+              </Space>
+            )}
+          />
           <Table.Column<Order> dataIndex="total" title="Сумма" align="right" render={(v, r) => tenge(v, r.approximate)} />
           <Table.Column<Order>
           key="actions"

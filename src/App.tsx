@@ -39,6 +39,12 @@ import { CourierList } from "./pages/couriers";
 import { AuditList } from "./pages/audit";
 import { SettingsPage } from "./pages/settings";
 import { ProfilePage } from "./pages/profile";
+import { BannerList } from "./pages/banners";
+import { PromoCodeList, PromoCodeShow } from "./pages/promo-codes";
+import { BroadcastPage } from "./pages/broadcast";
+import { CollectionCreate, CollectionEdit, CollectionList } from "./pages/collections";
+import { RecipeCreate, RecipeEdit, RecipeList } from "./pages/recipes";
+import { ReviewList } from "./pages/reviews";
 
 dayjs.locale("ru");
 
@@ -102,6 +108,23 @@ export default function App() {
                     <Route path="create" element={<ConditionCreate />} />
                     <Route path=":id/edit" element={<ConditionEdit />} />
                   </Route>
+                  <Route path="/collections">
+                    <Route index element={<CollectionList />} />
+                    <Route path="create" element={<CollectionCreate />} />
+                    <Route path=":id/edit" element={<CollectionEdit />} />
+                  </Route>
+                  <Route path="/recipes">
+                    <Route index element={<RecipeList />} />
+                    <Route path="create" element={<RecipeCreate />} />
+                    <Route path=":id/edit" element={<RecipeEdit />} />
+                  </Route>
+                  <Route path="/reviews" element={<ReviewList />} />
+                  <Route path="/banners" element={<BannerList />} />
+                  <Route path="/promo-codes">
+                    <Route index element={<PromoCodeList />} />
+                    <Route path=":id" element={<PromoCodeShow />} />
+                  </Route>
+                  <Route path="/broadcast" element={<BroadcastPage />} />
                   <Route path="/delivery" element={<DeliveryPage />} />
                   <Route path="/couriers" element={<CourierList />} />
                   <Route path="/audit" element={<AuditList />} />

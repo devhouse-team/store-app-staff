@@ -30,6 +30,7 @@ export interface Category {
   id: string;
   name: string;
   parentId: string | null; // up to 3 levels
+  imageUrl: string | null; // 400px thumb URL from the backend
 }
 
 export type Unit = "шт" | "кг" | "л";
@@ -143,6 +144,7 @@ export interface Courier {
   id: string;
   name: string;
   phone: string;
+  vehicle: string | null;
   active: boolean;
 }
 
@@ -175,6 +177,17 @@ export interface Order {
   invoiceId: string | null;
   invoiceNumber: string | null;
   invoiceUrl: string | null;
+  // app v2: tracking, tips, express, promo, wallet
+  etaAt: string | null;
+  etaMinutes: number | null;
+  isExpress: boolean;
+  expressFee: number;
+  tipAmount: number;
+  promoCode: string | null;
+  promoDiscount: number;
+  walletApplied: number;
+  courierVehicle: string | null;
+  statusHistory: { status: OrderStatus; at: string }[];
 }
 
 export interface Condition {
@@ -191,6 +204,7 @@ export interface Condition {
   endsAt: string | null;
   enabled: boolean;
   priority?: number; // backend-only, carried through edits
+  isHotDeal?: boolean; // shown in the app's «Горячие скидки» (discount only)
   targets?: unknown[]; // full backend target list, carried through edits
 }
 

@@ -3,7 +3,7 @@ import { Show, useSelect } from "@refinedev/antd";
 import { useCreate, useCustom, useList, useNotification, useOne, useShow, useUpdate, useWarnAboutChange } from "@refinedev/core";
 import {
   Alert, Button, Card, Checkbox, Col, DatePicker, Descriptions, Input, InputNumber, Modal, Popconfirm, Row, Select, Space,
-  Spin, Table, Tag, Tooltip, Typography,
+  Spin, Table, Tag, Timeline, Tooltip, Typography,
 } from "antd";
 import dayjs from "dayjs";
 import { useEffect, useMemo, useState } from "react";
@@ -17,6 +17,8 @@ import { PrintModal } from "./PrintModal";
 const EDITABLE: OrderStatus[] = ["new", "preorder", "confirmed", "assembling"];
 const INVOICE_READY: OrderStatus[] = ["in_delivery", "ready_for_pickup", "completed"];
 const NOTIFY = "Клиент получит уведомление об изменении";
+// Spec §4: staff may set the ETA only in these statuses (else 409).
+const ETA_STATUSES: OrderStatus[] = ["confirmed", "assembling", "in_delivery"];
 
 const STATUS_ACTION: Partial<Record<OrderStatus, string>> = {
   confirmed: "Подтвердить",
@@ -42,6 +44,7 @@ export const OrderShow = () => {
   const [replacing, setReplacing] = useState<OrderItem | null>(null);
   const [replaceWith, setReplaceWith] = useState<string>();
   const [print, setPrint] = useState(false);
+  const [eta, setEta] = useState<number | null>(null);
   const { openPdf, busy: invoiceBusy } = useOpenInvoice();
 
   useEffect(() => setWarnWhen(!!draft), [draft, setWarnWhen]);
@@ -147,6 +150,7 @@ export const OrderShow = () => {
           <span>Заказ № {order.number}</span>
           {statusTag(order.status)}
           <Tag color={MODE[order.mode].color}>{MODE[order.mode].label}</Tag>
+          {order.isExpress && <Tag color="red">Экспресс</Tag>}
         </Space>
       }
       canEdit={false}
@@ -278,7 +282,13 @@ export const OrderShow = () => {
               <Descriptions size="small" column={1} style={{ marginTop: 12, maxWidth: 360, marginLeft: "auto" }} className="num">
                 <Descriptions.Item label="Товары">{tenge(order.subtotal)}</Descriptions.Item>
                 {!!order.discount && <Descriptions.Item label="Скидка">−{tenge(order.discount)}</Descriptions.Item>}
+                {!!order.promoDiscount && (
+                  <Descriptions.Item label={`Промокод ${order.promoCode ?? ""}`}>−{tenge(order.promoDiscount)}</Descriptions.Item>
+                )}
                 <Descriptions.Item label="Доставка">{tenge(order.deliveryFee)}</Descriptions.Item>
+                {!!order.expressFee && <Descriptions.Item label="в т. ч. экспресс">{tenge(order.expressFee)}</Descriptions.Item>}
+                {!!order.tipAmount && <Descriptions.Item label="Чаевые курьеру">{tenge(order.tipAmount)}</Descriptions.Item>}
+                {!!order.walletApplied && <Descriptions.Item label="С кошелька">−{tenge(order.walletApplied)}</Descriptions.Item>}
                 <Descriptions.Item label="Итого"><b>{tenge(order.total, order.approximate)}</b></Descriptions.Item>
               </Descriptions>
               {draft && <Typography.Text type="secondary" style={{ display: "block", textAlign: "right" }}>Итоги пересчитает сервер после сохранения.</Typography.Text>}
@@ -304,6 +314,10 @@ export const OrderShow = () => {
                   <>
                     <Descriptions.Item label="Доставка">{order.address ?? "—"}</Descriptions.Item>
                     <Descriptions.Item label="Дата доставки">{order.slot ?? "—"}</Descriptions.Item>
+                    <Descriptions.Item label="Прибытие">
+                      {order.etaMinutes != null ? `≈ ${order.etaMinutes} мин` : "—"}
+                      {order.etaAt && order.etaMinutes != null && <Typography.Text type="secondary"> (к {dayjs(order.etaAt).format("HH:mm")})</Typography.Text>}
+                    </Descriptions.Item>
                   </>
                 ) : (
                   <Descriptions.Item label="Самовывоз">{settings ? `${settings.pickupAddress}, ${settings.pickupHours}` : "—"}</Descriptions.Item>
@@ -326,7 +340,53 @@ export const OrderShow = () => {
                   onChange={(v) => save({ courierId: v ?? null }, v ? "Курьер назначен" : "Курьер снят")}
                 />
               )}
+              {order.fulfilment === "delivery" && order.courierVehicle && (
+                <Typography.Text type="secondary" style={{ display: "block", marginTop: 4 }}>Машина: {order.courierVehicle}</Typography.Text>
+              )}
+              {order.fulfilment === "delivery" && ETA_STATUSES.includes(order.status) && (
+                <>
+                  <Typography.Text strong style={{ display: "block", margin: "12px 0 4px" }}>Указать время прибытия</Typography.Text>
+                  <Space.Compact block>
+                    <InputNumber
+                      min={0}
+                      max={1440}
+                      precision={0}
+                      value={eta}
+                      onChange={setEta}
+                      placeholder="через, мин"
+                      aria-label="Время прибытия, минут"
+                      addonAfter="мин"
+                      style={{ width: "100%" }}
+                    />
+                    <Button
+                      type="primary"
+                      disabled={eta == null}
+                      loading={isPending}
+                      onClick={() => save({ etaMinutes: eta }, "Клиент получит уведомление с новым временем").then(() => setEta(null))}
+                    >
+                      Сохранить
+                    </Button>
+                  </Space.Compact>
+                </>
+              )}
             </Card>
+
+            {order.statusHistory.length > 0 && (
+              <Card size="small" title="История статусов">
+                <Timeline
+                  style={{ marginTop: 8 }}
+                  items={order.statusHistory.map((e) => ({
+                    color: e.status === "cancelled" ? "red" : e.status === "completed" ? "green" : "blue",
+                    children: (
+                      <>
+                        {ORDER_STATUS[e.status]?.label ?? e.status}
+                        <Typography.Text type="secondary" style={{ display: "block", fontSize: 12 }}>{dateTime(e.at)}</Typography.Text>
+                      </>
+                    ),
+                  }))}
+                />
+              </Card>
+            )}
 
             <Card size="small" title="Оплата">
               <Space direction="vertical" style={{ width: "100%" }}>

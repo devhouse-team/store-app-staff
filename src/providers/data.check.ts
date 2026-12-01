@@ -142,14 +142,14 @@ const cond = { id: 4, name: "5%", type: "discount_percent", scope: "customer", m
 reset({ "GET /api/v1/admin/pricing/conditions/4": cond, "PUT /api/v1/admin/pricing/conditions/4": { ...cond, is_active: false } });
 const c = await dp.update({ resource: "conditions", id: "4", variables: { enabled: false } });
 assert.equal((c.data as any).type, "discount");
-assert.deepEqual(calls[1].body, { name: "5%", type: "discount_percent", scope: "customer", mode: null, customer_id: 5, value: 5, priority: 0, is_active: false,
+assert.deepEqual(calls[1].body, { name: "5%", type: "discount_percent", scope: "customer", mode: null, customer_id: 5, value: 5, priority: 0, is_active: false, is_hot_deal: false,
   starts_at: null, ends_at: null, targets: [{ target_type: "category", category_id: 2, product_id: null }] });
 // priority and extra targets survive a toggle
 const cond2 = { ...cond, priority: 5, targets: [...cond.targets, { id: 2, target_type: "product", category_id: null, product_id: 9 }] };
 reset({ "GET /api/v1/admin/pricing/conditions/4": cond2, "PUT /api/v1/admin/pricing/conditions/4": cond2 });
 await dp.update({ resource: "conditions", id: "4", variables: { enabled: false } });
 assert.deepEqual(calls[1].body, { name: "5%", type: "discount_percent", scope: "customer", mode: null, customer_id: 5, value: 5, priority: 5,
-  is_active: false, starts_at: null, ends_at: null, targets: cond2.targets.map((x) => ({ target_type: x.target_type, category_id: x.category_id, product_id: x.product_id })) });
+  is_active: false, is_hot_deal: false, starts_at: null, ends_at: null, targets: cond2.targets.map((x) => ({ target_type: x.target_type, category_id: x.category_id, product_id: x.product_id })) });
 
 // --- settings: nested requisites merged, only touched keys sent
 reset({ "GET /api/v1/admin/settings": { shop_requisites: { name: "ТОО", bin: "1", bik: "KZ" }, vat_rate: "12.00" }, "PUT /api/v1/admin/settings": { vat_rate: "16.00" } });
@@ -248,6 +248,107 @@ assert.equal(`${calls[0].method} ${calls[0].path}`, "PATCH /api/v1/admin/receipt
 assert.deepEqual(calls[0].body, { supplier_id: 6, doc_number: null, doc_date: "2026-11-15", comment: "Пересорт" });
 const unpriced = await receiptApi.get("12");
 assert.equal(unpriced.items[0].unitCost, null); assert.equal(unpriced.items[0].lineTotal, null);
+
+// --- category photo: create then upload; clearing deletes
+const cat = { id: 7, name: "X", parent_id: null, sort_order: 0, image_url: null, is_active: true };
+const catPhoto = { ...cat, image_url: "http://h/categories/7/" + "a".repeat(32) + "/thumb.jpg" };
+reset({ "POST /api/v1/admin/catalog/categories": cat, "POST /api/v1/admin/catalog/categories/7/image": catPhoto,
+  "PATCH /api/v1/admin/catalog/categories/7": catPhoto, "DELETE /api/v1/admin/catalog/categories/7/image": cat });
+const made = await dp.create({ resource: "categories", variables: { name: "X", parentId: null, imageUrl: new File([new Uint8Array(1)], "a.png", { type: "image/png" }) } });
+assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ["POST /api/v1/admin/catalog/categories", "POST /api/v1/admin/catalog/categories/7/image"]);
+assert.ok(!("image_url" in (calls[0].body as object)));
+assert.ok((made.data as any).imageUrl.endsWith("thumb.jpg"));
+await dp.update({ resource: "categories", id: "7", variables: { name: "X", parentId: null, imageUrl: null } });
+assert.equal(`${calls.at(-1)!.method} ${calls.at(-1)!.path}`, "DELETE /api/v1/admin/catalog/categories/7/image");
+
+// --- app v2: banners, promo codes, collections, recipes, reviews, ETA, hot deals, express zones, nutrition, settings
+const png = () => new File([new Uint8Array(1)], "a.png", { type: "image/png" });
+const banner = { id: 3, texts: { ru: { title: "Скидки" } }, image_url: null, background: null, action: "deals", action_value: null, mode: null,
+  starts_at: null, ends_at: null, sort_order: 0, is_active: true, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+reset({ "POST /api/v1/admin/settings/banners": banner, "POST /api/v1/admin/settings/banners/3/image": { ...banner, image_url: "http://h/b.jpg" },
+  "PATCH /api/v1/admin/settings/banners/3": banner, "GET /api/v1/admin/settings/banners": [banner] });
+const b = await dp.create({ resource: "banners", variables: { texts: { ru: { title: "Скидки", badge: "" }, kk: { title: "" } }, action: "deals", actionValue: "", imageUrl: png() } });
+assert.deepEqual(calls[0].body, { texts: { ru: { title: "Скидки", badge: "" } }, action: "deals", action_value: null });
+assert.equal(`${calls[1].method} ${calls[1].path}`, "POST /api/v1/admin/settings/banners/3/image");
+assert.equal((b.data as any).imageUrl, "http://h/b.jpg");
+await dp.update({ resource: "banners", id: "3", variables: { active: false, imageUrl: null } });
+assert.deepEqual(calls.at(-1)!.body, { is_active: false, image_url: null });
+await dp.getList({ resource: "banners", pagination: { mode: "off" } });
+
+const promo = { id: 9, code: "SALE10", kind: "percent", value: "10.00", max_discount: "2000.00", min_order_amount: null, mode: null, first_order_only: false,
+  max_uses: null, max_uses_per_customer: 1, starts_at: null, ends_at: null, is_active: true, created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+reset({ "GET /api/v1/admin/pricing/promo-codes": page([promo]), "POST /api/v1/admin/pricing/promo-codes": promo, "PATCH /api/v1/admin/pricing/promo-codes/9": promo });
+const pl = await dp.getList({ resource: "promo_codes", filters: [{ field: "code", operator: "contains", value: "sale" }, { field: "active", operator: "eq", value: true }] });
+assert.deepEqual(calls[0].query, { q: "sale", is_active: "true", page: "1", size: "10" });
+assert.equal((pl.data[0] as any).value, 10); assert.equal((pl.data[0] as any).maxDiscount, 2000);
+await dp.create({ resource: "promo_codes", variables: { code: " sale10 ", kind: "percent", value: 10, maxDiscount: 2000, firstOrderOnly: false, active: true } });
+assert.deepEqual(calls[1].body, { code: "SALE10", kind: "percent", value: 10, max_discount: 2000, first_order_only: false, is_active: true });
+await dp.update({ resource: "promo_codes", id: "9", variables: { active: false } });
+assert.deepEqual(calls[2].body, { is_active: false });
+
+const coll = { id: 4, texts: { ru: { title: "Завтрак" } }, emoji: "🍳", mode: null, sort_order: 0, is_active: true, product_ids: [12, 40] };
+reset({ "GET /api/v1/admin/catalog/collections": [coll], "POST /api/v1/admin/catalog/collections": { ...coll, product_ids: [] },
+  "PATCH /api/v1/admin/catalog/collections/4": coll, "PUT /api/v1/admin/catalog/collections/4/products": { ...coll, product_ids: [40, 12] } });
+const c1 = await dp.create({ resource: "collections", variables: { texts: { ru: { title: "Завтрак" } }, emoji: "🍳", productIds: ["40", "12"] } });
+assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ["POST /api/v1/admin/catalog/collections", "PUT /api/v1/admin/catalog/collections/4/products"]);
+assert.deepEqual(calls[1].body, { product_ids: [40, 12] });
+assert.deepEqual((c1.data as any).productIds, ["40", "12"]);
+reset({ ...routes });
+await dp.update({ resource: "collections", id: "4", variables: { active: false } });
+assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), ["PATCH /api/v1/admin/catalog/collections/4"]);
+assert.equal(((await dp.getOne({ resource: "collections", id: "4" })).data as any).emoji, "🍳");
+
+const recipe = { id: 2, texts: { ru: { title: "Салат", description: null } }, image_url: null, minutes: 15, kcal: 320, sort_order: 0, is_active: true,
+  items: [{ pack_id: 10, product_id: 3, product_name: "Сыр", pack_name: "1 кг", quantity: "1.000" }] };
+reset({ "POST /api/v1/admin/catalog/recipes": recipe, "PATCH /api/v1/admin/catalog/recipes/2": { ...recipe, image_url: "http://h/r.jpg" },
+  "DELETE /api/v1/admin/catalog/recipes/2/image": recipe, "GET /api/v1/admin/catalog/recipes": page([recipe]) });
+const rc = await dp.create({ resource: "recipes", variables: { texts: { ru: { title: "Салат" } }, minutes: 15, kcal: 320, items: [{ packId: "10", productId: "3", quantity: 1 }] } });
+assert.deepEqual(calls[0].body, { texts: { ru: { title: "Салат" } }, minutes: 15, kcal: 320, items: [{ pack_id: 10, quantity: "1" }] });
+assert.equal((rc.data as any).items[0].quantity, 1); assert.equal((rc.data as any).items[0].packId, "10");
+await dp.update({ resource: "recipes", id: "2", variables: { imageUrl: null } });
+assert.deepEqual(calls.slice(1).map((c) => `${c.method} ${c.path}`), ["PATCH /api/v1/admin/catalog/recipes/2", "DELETE /api/v1/admin/catalog/recipes/2/image"]);
+await dp.getList({ resource: "recipes", filters: [{ field: "active", operator: "eq", value: true }] });
+
+const review = { id: 5, product_id: 3, customer_id: 8, order_id: 7, author_name: "Айгерим К.", rating: 4, text: "Свежий", status: "pending",
+  created_at: "2026-12-01T00:00:00Z", updated_at: "2026-12-01T00:00:00Z" };
+reset({ "GET /api/v1/admin/catalog/reviews": page([review]), "PATCH /api/v1/admin/catalog/reviews/5": { ...review, status: "published" } });
+await dp.getList({ resource: "reviews", filters: [{ field: "status", operator: "eq", value: "pending" }, { field: "productId", operator: "eq", value: "3" }] });
+assert.deepEqual(calls[0].query, { status: "pending", product_id: "3", page: "1", size: "10" });
+assert.equal(((await dp.update({ resource: "reviews", id: "5", variables: { status: "published" } })).data as any).status, "published");
+assert.deepEqual(calls[1].body, { status: "published" });
+
+const tracked = { ...order, status: "in_delivery", eta_at: "2026-10-30T11:00:00Z", eta_minutes: 12, is_express: true, express_fee: "990.00", tip_amount: "500.00",
+  promo_code: "SALE10", promo_discount: "1000.00", wallet_applied: "0.00", status_history: [{ status: "new", at: "2026-10-30T10:00:00Z" }],
+  courier: { id: 2, name: "Нурлан", phone: "+77000000000", vehicle: "Toyota Camry" } };
+reset({ "GET /api/v1/admin/orders/7": tracked, "POST /api/v1/admin/orders/7/eta": tracked });
+const t = (await dp.getOne({ resource: "orders", id: "7" })).data as any;
+assert.equal(t.etaMinutes, 12); assert.equal(t.tipAmount, 500); assert.equal(t.courierVehicle, "Toyota Camry"); assert.equal(t.statusHistory.length, 1);
+await dp.update({ resource: "orders", id: "7", variables: { etaMinutes: 15 } });
+assert.deepEqual(calls[1].body, { eta_minutes: 15 });
+
+reset({ "POST /api/v1/admin/delivery/zones": { id: 1, name: "Центр", localities: [], fee: "500", express_enabled: true, express_fee: "990.00", express_eta_minutes: 30 },
+  "POST /api/v1/admin/delivery/couriers": { id: 2, name: "Нурлан", phone: "+77000000000", vehicle: null, is_active: true } });
+const z = await dp.create({ resource: "delivery_zones", variables: { name: "Центр", fee: 500, expressEnabled: true, expressFee: 990, expressEtaMinutes: 30 } });
+assert.deepEqual(calls[0].body, { name: "Центр", fee: 500, express_enabled: true, express_fee: 990, express_eta_minutes: 30 });
+assert.equal((z.data as any).expressFee, 990);
+await dp.create({ resource: "couriers", variables: { name: "Нурлан", phone: "+77000000000", vehicle: " " } });
+assert.deepEqual(calls[1].body, { name: "Нурлан", phone: "+77000000000", vehicle: null });
+
+reset({ "GET /api/v1/admin/catalog/products/3": { ...product, nutrition: { kcal: "350.0", protein: null, fat: null, carbs: null, fiber: null } }, "PATCH /api/v1/admin/catalog/products/3": product });
+await dp.update({ resource: "products", id: "3", variables: { nutrition: { kcal: null, protein: "" } } });
+assert.deepEqual(calls[1].body, { nutrition: null });
+assert.equal(((await dp.getOne({ resource: "products", id: "3" })).data as any).nutrition.kcal, 350);
+
+reset({ "GET /api/v1/admin/settings": { tip_presets: [200, 500], reviews_premoderation: null, referral_reward_amount: "1000.00" }, "PUT /api/v1/admin/settings": {} });
+const sv = (await dp.getOne({ resource: "settings", id: "main" })).data as any;
+assert.deepEqual(sv.tipPresets, [200, 500]); assert.equal(sv.reviewsPremoderation, null); assert.equal(sv.referralRewardAmount, 1000);
+await dp.update({ resource: "settings", id: "main", variables: { tipPresets: [300], tipMax: null } });
+assert.deepEqual(calls.at(-1)!.body, { tip_presets: [300], tip_max: null });
+
+// hot deal flag reaches the condition body (checked against ConditionIn)
+reset({ "POST /api/v1/admin/pricing/conditions": { ...cond, is_hot_deal: true } });
+const hd = await dp.create({ resource: "conditions", variables: { name: "−20%", type: "discount", value: 20, scope: "all", enabled: true, isHotDeal: true } });
+assert.equal((calls[0].body as any).is_hot_deal, true); assert.equal((hd.data as any).isHotDeal, true);
 
 // --- error envelope → HttpError
 reset({});
