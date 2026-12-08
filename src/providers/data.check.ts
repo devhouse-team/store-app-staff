@@ -114,7 +114,7 @@ assert.equal(p.packs[0].wholesaleMinQty, null); assert.equal(p.packs[1].wholesal
 assert.equal(p.baseUnit, "кг"); assert.equal(p.packs[0].retailPrice, 5750); assert.equal(p.hidden, false);
 reset({ ...routes });
 const packV = (id: string | undefined, label: string) => ({ id, label, baseQty: 1, retailPrice: 100, wholesalePrice: null, wholesaleMinQty: null, visibility: "retail", step: 1, minQty: 1 });
-await dp.update({ resource: "products", id: "3", variables: { name: "Сыр", hidden: true, baseUnit: "кг", imageUrl: null, packs: [packV("10", "1 кг"), packV(undefined, "2 кг")] } });
+await dp.update({ resource: "products", id: "3", variables: { name: "Сыр", hidden: true, baseUnit: "кг", packs: [packV("10", "1 кг"), packV(undefined, "2 кг")] } });
 assert.deepEqual(calls.map((c) => `${c.method} ${c.path}`), [
   "GET /api/v1/admin/catalog/products/3", "PATCH /api/v1/admin/catalog/products/3", "DELETE /api/v1/admin/catalog/packs/11",
   "PATCH /api/v1/admin/catalog/packs/10", "POST /api/v1/admin/catalog/products/3/packs", "GET /api/v1/admin/catalog/products/3",
@@ -124,6 +124,22 @@ assert.equal((calls[3].body as any).wholesale_min_qty, null);
 reset({ ...routes });
 await dp.create({ resource: "products", variables: { sku: "S2", name: "Х", categoryId: "2", baseUnit: "шт", packs: [packV(undefined, "шт")] } });
 assert.equal((calls[0].body as any).packs[0].name, "шт");
+reset({ ...routes });
+// several photos: drop one kept photo, append two new Files in order; nothing else deleted
+const img = (key: string) => ({ key, thumb: `http://h/${key}.jpg`, detail: `http://h/${key}-d.jpg` });
+const withImgs = { ...product, images: [img("a"), img("b")] };
+reset({ ...routes, "GET /api/v1/admin/catalog/products/3": withImgs, "DELETE /api/v1/admin/catalog/products/3/images": withImgs, "POST /api/v1/admin/catalog/products/3/images": withImgs });
+const one = await dp.getOne({ resource: "products", id: "3" });
+assert.deepEqual((one.data as any).images, [{ key: "a", url: "http://h/a.jpg" }, { key: "b", url: "http://h/b.jpg" }]);
+assert.equal((one.data as any).imageUrl, "http://h/a.jpg");
+calls.length = 0;
+const f1 = new File([new Uint8Array(1)], "1.png", { type: "image/png" }), f2 = new File([new Uint8Array(1)], "2.png", { type: "image/png" });
+await dp.update({ resource: "products", id: "3", variables: { images: [{ key: "b", url: "x" }, f1, f2] } });
+assert.deepEqual(calls.map((c) => `${c.method} ${c.path}${c.query.key ? `?key=${c.query.key}` : ""}`), [
+  "GET /api/v1/admin/catalog/products/3", "GET /api/v1/admin/catalog/products/3",
+  "DELETE /api/v1/admin/catalog/products/3/images?key=a", "POST /api/v1/admin/catalog/products/3/images", "POST /api/v1/admin/catalog/products/3/images",
+]);
+assert.equal(((calls[3].body as FormData).get("file") as File).name, "1.png");
 reset({ ...routes });
 await dp.updateMany!({ resource: "products", ids: ["3"], variables: { categoryId: "4" } });
 assert.deepEqual(calls[0].body, { ids: [3], action: "set_category", category_id: 4 });

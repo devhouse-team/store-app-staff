@@ -2,6 +2,7 @@ import { Create, Edit, useForm } from "@refinedev/antd";
 import { useList, type HttpError } from "@refinedev/core";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import {
+  App,
   Button,
   Card,
   Checkbox,
@@ -17,14 +18,14 @@ import {
   Typography,
 } from "antd";
 import type { FormInstance, FormProps } from "antd";
-import { ImageField } from "../../components/ImageField";
-import type { Category, Pack, Product } from "../../types";
+import { ImagesField } from "../../components/ImagesField";
+import type { Category, Pack, Product, ProductImage } from "../../types";
 import { categoryTreeData } from "../categories/tree";
 import { UNITS, VISIBILITY, emptyPack, hasRetail, hasWholesale, normalizePacks } from "./packs";
 
 type PackValues = Omit<Pack, "id"> & { id?: string };
-// imageUrl: existing photo URL, a newly picked File (uploaded by the data provider after save) or null (remove).
-type Values = Omit<Product, "id" | "packs" | "imageUrl" | "imageKeys"> & { packs: PackValues[]; imageUrl: string | File | null };
+// images: kept photos and newly picked Files (uploaded by the data provider after save); dropped ones get deleted.
+type Values = Omit<Product, "id" | "packs" | "imageUrl" | "images"> & { packs: PackValues[]; images: (ProductImage | File)[] };
 
 // Spec §13: per 100 g, one decimal, kcal ≤ 900, grams ≤ 100.
 const NUTRITION = [
@@ -215,8 +216,8 @@ const ProductForm = ({
           </Form.Item>
         </Col>
         <Col xs={24} md={12}>
-          <Form.Item label="Фото" name="imageUrl">
-            <ImageField maxMb={5} alt="Фото товара" hint="Квадратное фото 1:1, от 800×800 px, до 5 МБ. Сохраняется вместе с товаром." />
+          <Form.Item label="Фото" name="images">
+            <ImagesField maxMb={10} alt="Фото товара" hint="Квадратные фото 1:1, от 800×800 px, JPEG, PNG или WebP, до 10 МБ. Первое — обложка в приложении. Сохраняются вместе с товаром." />
           </Form.Item>
         </Col>
         <Col xs={24}>
@@ -289,7 +290,7 @@ const toProduct = (v: Values): Values => ({
   barcode: v.barcode?.trim() ?? "",
   brand: v.brand?.trim() || null,
   description: v.description?.trim() || null,
-  imageUrl: v.imageUrl ?? null,
+  images: v.images ?? [],
   isWeighed: !!v.isWeighed,
   weightStep: v.isWeighed ? (v.weightStep ?? null) : null,
   isPerishable: !!v.isPerishable,
@@ -301,13 +302,20 @@ const toProduct = (v: Values): Values => ({
 
 // Duplicate sku / barcode are rejected by the server (409) and shown as a notification.
 export const ProductCreate = () => {
-  const { formProps, saveButtonProps, form, onFinish } = useForm<Product, HttpError, Values>({ action: "create" });
+  const { message } = App.useApp();
+  const { formProps, saveButtonProps, form, onFinish } = useForm<Product, HttpError, Values>({
+    action: "create",
+    onMutationSuccess: ({ data }) => {
+      const err = (data as { imageError?: string }).imageError;
+      if (err) message.warning(`Товар создан, но фото не загружены: ${err}`);
+    },
+  });
   return (
     <Create saveButtonProps={{ ...saveButtonProps, children: "Сохранить" }} title="Новый товар">
       <ProductForm
         formProps={{
           ...formProps,
-          initialValues: { baseUnit: "шт", isWeighed: false, isPerishable: false, preorderAllowed: false, hidden: false, packs: [{ ...emptyPack }] },
+          initialValues: { baseUnit: "шт", isWeighed: false, isPerishable: false, preorderAllowed: false, hidden: false, packs: [{ ...emptyPack }], images: [] },
         }}
         form={form}
         onSubmit={(v) => onFinish(toProduct(v))}

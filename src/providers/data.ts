@@ -166,7 +166,8 @@ const resources: Record<string, Res> = {
     path: "/admin/catalog/products",
     toUi: (p) => ({
       id: String(p.id), sku: p.sku, barcode: p.barcode ?? "", name: p.name, brand: p.brand, categoryId: sid(p.category_id) ?? "",
-      imageUrl: p.images?.[0]?.thumb ?? p.images?.[0]?.detail ?? null, imageKeys: (p.images ?? []).map((i: J) => i.key),
+      imageUrl: p.images?.[0]?.thumb ?? p.images?.[0]?.detail ?? null,
+      images: (p.images ?? []).map((i: J) => ({ key: i.key, url: i.thumb ?? i.detail })),
       description: p.description, baseUnit: UNIT[p.base_unit] ?? p.base_unit, isWeighed: p.is_weighted, weightStep: num(p.weight_step),
       isPerishable: p.is_perishable, shelfLifeDays: p.shelf_life_days, preorderAllowed: p.preorder_allowed, hidden: !p.is_active,
       packs: (p.packs ?? []).filter((k: J) => k.is_active !== false).map(pack),
@@ -179,7 +180,12 @@ const resources: Record<string, Res> = {
     },
     create: async (v) => {
       const p = await api<J>("POST", "/admin/catalog/products", { body: { ...rename(v, PRODUCT_FIELDS), packs: (v.packs ?? []).map(packApi) } });
-      return syncImage(p, v);
+      // The product already exists: an upload failure must not fail the create (retrying would duplicate it).
+      try {
+        return await syncImages(p, v);
+      } catch (e) {
+        return { ...p, imageError: (e as { message?: string }).message ?? "Ошибка загрузки" };
+      }
     },
     update: async (id, v) => {
       const path = `/admin/catalog/products/${id}`;
@@ -193,7 +199,7 @@ const resources: Record<string, Res> = {
           if (k.id) await api("PATCH", `/admin/catalog/packs/${k.id}`, { body: packApi(k) });
           else await api("POST", `${path}/packs`, { body: packApi(k) });
       }
-      return syncImage(await api<J>("GET", path), v);
+      return syncImages(await api<J>("GET", path), v);
     },
   },
   stock: {
@@ -508,16 +514,20 @@ export const receiptApi = {
     api<J>("GET", `/admin/catalog/products/by-barcode/${encodeURIComponent(code.trim())}`).then((p) => resources.products.toUi(p) as Product),
 };
 
-/** Uploads a newly picked photo (File) or removes the photos when the field was cleared. */
-const syncImage = async (p: J, v: Vars) => {
+/** v.images: kept photos ({key}) and new Files. Deletes the dropped ones, then appends the Files in order. */
+// ponytail: no reorder endpoint, so the server's order stands (cover = oldest kept); a failed upload mid-list
+// leaves the earlier ones saved and the retry re-uploads them.
+const syncImages = async (p: J, v: Vars) => {
+  if (!v.images) return p;
   const path = `/admin/catalog/products/${p.id}/images`;
-  if (v.imageUrl instanceof File) {
-    for (const i of p.images ?? []) await api("DELETE", path, { query: { key: i.key } });
-    const form = new FormData();
-    form.append("file", v.imageUrl);
-    return api<J>("POST", path, { body: form });
-  }
-  if ("imageUrl" in v && !v.imageUrl) for (const i of p.images ?? []) p = await api<J>("DELETE", path, { query: { key: i.key } });
+  const keep = new Set(v.images.filter((i: unknown) => !(i instanceof File)).map((i: J) => i.key));
+  for (const i of p.images ?? []) if (!keep.has(i.key)) p = await api<J>("DELETE", path, { query: { key: i.key } });
+  for (const f of v.images)
+    if (f instanceof File) {
+      const form = new FormData();
+      form.append("file", f);
+      p = await api<J>("POST", path, { body: form });
+    }
   return p;
 };
 

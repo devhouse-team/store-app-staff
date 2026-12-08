@@ -47,6 +47,8 @@ export interface Pack {
   minQty: number;
 }
 
+export type ProductImage = { key: string; url: string }; // key: storage key for DELETE
+
 export interface Product {
   id: string;
   sku: string; // артикул
@@ -54,8 +56,8 @@ export interface Product {
   name: string;
   brand: string | null;
   categoryId: string;
-  imageUrl: string | null;
-  imageKeys: string[]; // storage keys of uploaded photos (for DELETE)
+  imageUrl: string | null; // first photo = cover in the app
+  images: ProductImage[]; // all photos, cover first
   description: string | null;
   baseUnit: Unit;
   isWeighed: boolean;
