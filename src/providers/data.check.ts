@@ -126,6 +126,12 @@ reset({ ...routes });
 await dp.create({ resource: "products", variables: { sku: "S2", name: "Х", categoryId: "2", baseUnit: "шт", packs: [packV(undefined, "шт")] } });
 assert.equal((calls[0].body as any).packs[0].name, "шт");
 reset({ ...routes });
+// Артикул left blank on create → sku left out of the body, the server's generated one comes back
+reset({ ...routes, "POST /api/v1/admin/catalog/products": { ...product, id: 9, sku: "MLK-00001" } });
+const gen = await dp.create({ resource: "products", variables: { sku: undefined, name: "Х", categoryId: "2", baseUnit: "шт", packs: [packV(undefined, "шт")] } });
+assert.ok(!("sku" in (calls[0].body as object)), "blank sku must be left out");
+assert.equal((gen.data as any).sku, "MLK-00001");
+reset({ ...routes });
 // several photos: the stubs keep a server-side image list (POST appends, DELETE removes, PUT reorders)
 const img = (key: string) => ({ key, thumb: `http://h/${key}.jpg`, detail: `http://h/${key}-d.jpg` });
 const withImgs = { ...product, images: [img("a"), img("b")] };
@@ -301,6 +307,18 @@ assert.ok(!("image_url" in (calls[0].body as object)));
 assert.ok((made.data as any).imageUrl.endsWith("thumb.jpg"));
 await dp.update({ resource: "categories", id: "7", variables: { name: "X", parentId: null, imageUrl: null } });
 assert.equal(`${calls.at(-1)!.method} ${calls.at(-1)!.path}`, "DELETE /api/v1/admin/catalog/categories/7/image");
+
+// --- category Артикул prefix: trimmed + uppercased; blank → null (clears, "" would be a 422); absent → untouched
+reset({ "POST /api/v1/admin/catalog/categories": { ...cat, sku_prefix: "MLK" }, "PATCH /api/v1/admin/catalog/categories/7": { ...cat, sku_prefix: null } });
+const pre = await dp.create({ resource: "categories", variables: { name: "X", parentId: null, skuPrefix: " mlk " } });
+assert.equal((calls[0].body as any).sku_prefix, "MLK");
+assert.equal((pre.data as any).skuPrefix, "MLK");
+calls.length = 0;
+for (const blank of [null, "", "  "]) await dp.update({ resource: "categories", id: "7", variables: { name: "X", skuPrefix: blank } });
+assert.deepEqual(calls.map((c) => (c.body as any).sku_prefix), [null, null, null]);
+calls.length = 0;
+await dp.update({ resource: "categories", id: "7", variables: { name: "Y" } });
+assert.ok(!("sku_prefix" in (calls[0].body as object)), "no skuPrefix → field kept on the server");
 
 // --- app v2: banners, promo codes, collections, recipes, reviews, ETA, hot deals, express zones, nutrition, settings
 const png = () => new File([new Uint8Array(1)], "a.png", { type: "image/png" });
