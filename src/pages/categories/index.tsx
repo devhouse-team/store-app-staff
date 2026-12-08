@@ -1,6 +1,7 @@
 import { DeleteButton, List, useModalForm } from "@refinedev/antd";
 import { useList } from "@refinedev/core";
 import { DeleteOutlined, EditOutlined, PictureOutlined, PlusOutlined } from "@ant-design/icons";
+import { Link } from "react-router";
 import { App, Avatar, Button, Form, Input, Modal, Space, Table, Tooltip, TreeSelect } from "antd";
 import type { FormProps, ModalProps } from "antd";
 import { ImageField } from "../../components/ImageField";
@@ -101,9 +102,9 @@ export const CategoryList = () => {
         locale={{ emptyText: "Категорий пока нет" }}
         columns={[
           { title: "Фото", key: "image", width: 56, render: (_, c) => <Avatar shape="square" size={32} src={c.imageUrl ?? undefined} icon={<PictureOutlined />} alt="" /> },
-          { title: "Название", dataIndex: "name" },
+          { title: "Название", dataIndex: "name", render: (name, c) => <Link to={`/products?categoryId=${c.id}`}>{name}</Link> },
           { title: "Уровень", key: "depth", width: 90, render: (_, c) => depthOf(cats, c.id) },
-          { title: "Товаров", key: "count", width: 90, align: "right", render: (_, c) => counts.get(c.id) ?? 0 },
+          { title: "Товаров", key: "count", width: 90, align: "right", render: (_, c) => <Link to={`/products?categoryId=${c.id}`}>{counts.get(c.id) ?? 0}</Link> },
           {
             title: "Действия",
             key: "actions",

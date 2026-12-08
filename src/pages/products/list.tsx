@@ -2,7 +2,8 @@ import { DeleteButton, EditButton, List, useTable } from "@refinedev/antd";
 import { useList, useUpdateMany, type CrudFilter } from "@refinedev/core";
 import { EyeInvisibleOutlined, EyeOutlined, FolderOutlined } from "@ant-design/icons";
 import { Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, TreeSelect, Typography } from "antd";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import type { Category, Product } from "../../types";
 import { tenge } from "../../lib/format";
 import { catPath, categoryTreeData } from "../categories/tree";
@@ -13,9 +14,15 @@ type Hidden = "all" | "visible" | "hidden";
 export const ProductList = () => {
   const { result: catRes } = useList<Category>({ resource: "categories", pagination: { mode: "off" } });
   const cats = catRes.data;
-  const { tableProps, setFilters } = useTable<Product>({ syncWithLocation: false, pagination: { pageSize: 20 } });
+  // Category filter lives in the URL (?categoryId=) so the categories page can link here and Back keeps it.
+  const [params, setParams] = useSearchParams();
+  const categoryId = params.get("categoryId") ?? undefined;
+  const { tableProps, setFilters } = useTable<Product>({
+    syncWithLocation: false,
+    pagination: { pageSize: 20 },
+    filters: { initial: categoryId ? [{ field: "categoryId", operator: "eq", value: categoryId }] : [] },
+  });
   const [q, setQ] = useState("");
-  const [categoryId, setCategoryId] = useState<string>();
   const [hidden, setHidden] = useState<Hidden>("all");
   const [selected, setSelected] = useState<React.Key[]>([]);
   const [moveOpen, setMoveOpen] = useState(false);
@@ -34,6 +41,11 @@ export const ProductList = () => {
     if (s.hidden !== "all") f.push({ field: "hidden", operator: "eq", value: s.hidden === "hidden" });
     setFilters(f, "replace");
   };
+  // Also covers in-app navigation that only changes ?categoryId= (the page stays mounted).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => apply({ categoryId }), [categoryId]);
+  const setCategoryId = (v?: string) =>
+    setParams((p) => (v ? p.set("categoryId", v) : p.delete("categoryId"), p), { replace: true });
 
   const bulkUpdate = (values: Partial<Product>, done?: () => void) =>
     updateMany(
@@ -60,7 +72,7 @@ export const ProductList = () => {
           treeDefaultExpandAll
           treeData={categoryTreeData(cats)}
           value={categoryId}
-          onChange={(v) => (setCategoryId(v), apply({ categoryId: v ?? null }))}
+          onChange={(v) => setCategoryId(v)}
           style={{ width: 220, maxWidth: "100%" }}
         />
         <Select<Hidden>
