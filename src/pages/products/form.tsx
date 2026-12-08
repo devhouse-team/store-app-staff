@@ -22,12 +22,13 @@ import {
 import type { FormInstance, FormProps } from "antd";
 import { ImagesField } from "../../components/ImagesField";
 import type { Category, Pack, Product, ProductImage } from "../../types";
-import { categoryTreeData } from "../categories/tree";
+import { categoryTreeData, skuPrefixOf } from "../categories/tree";
 import { UNITS, VISIBILITY, emptyPack, hasRetail, hasWholesale, normalizePacks } from "./packs";
 
 type PackValues = Omit<Pack, "id"> & { id?: string };
 // images: kept photos and newly picked Files (uploaded by the data provider after save); dropped ones get deleted.
-type Values = Omit<Product, "id" | "packs" | "imageUrl" | "images"> & { packs: PackValues[]; images: (ProductImage | File)[] };
+// sku: optional on create only (blank → the server generates PREFIX-00001).
+type Values = Omit<Product, "id" | "sku" | "packs" | "imageUrl" | "images"> & { sku?: string; packs: PackValues[]; images: (ProductImage | File)[] };
 
 // Spec §13: per 100 g, one decimal, kcal ≤ 900, grams ≤ 100.
 const NUTRITION = [
@@ -177,14 +178,18 @@ const ProductForm = ({
   form,
   onSubmit,
   focusSku,
+  create,
 }: {
   formProps: FormProps<Values>;
   form: FormInstance<Values>;
   onSubmit: (v: Values) => void;
   focusSku?: boolean;
+  create?: boolean;
 }) => {
   const { result } = useList<Category>({ resource: "categories", pagination: { mode: "off" } });
   const isWeighed = Form.useWatch("isWeighed", form);
+  const sku = Form.useWatch("sku", form);
+  const categoryId = Form.useWatch("categoryId", form);
   const isPerishable = Form.useWatch("isPerishable", form);
   return (
     <Form {...formProps} layout="vertical" onFinish={onSubmit} scrollToFirstError>
@@ -195,8 +200,14 @@ const ProductForm = ({
           </Form.Item>
         </Col>
         <Col xs={24} sm={12} md={6}>
-          <Form.Item label="Артикул" name="sku" rules={[{ required: true, whitespace: true, message: "Введите артикул" }]}>
-            <Input autoFocus={focusSku} />
+          <Form.Item
+            label="Артикул"
+            name="sku"
+            rules={create ? [] : [{ required: true, whitespace: true, message: "Введите артикул" }]}
+            // the number is the server's (computing it here would race other creates)
+            extra={create && !sku?.trim() ? `Авто: ${skuPrefixOf(result.data, categoryId)}-…` : undefined}
+          >
+            <Input autoFocus={focusSku} placeholder={create ? "Авто" : undefined} />
           </Form.Item>
         </Col>
         <Col xs={24} sm={12} md={6}>
@@ -290,7 +301,7 @@ const ProductForm = ({
 const toProduct = (v: Values): Values => ({
   ...v,
   name: v.name.trim(),
-  sku: v.sku.trim(),
+  sku: v.sku?.trim() || undefined, // blank on create → left out, the server generates it
   barcode: v.barcode?.trim() ?? "",
   brand: v.brand?.trim() || null,
   description: v.description?.trim() || null,
@@ -309,6 +320,7 @@ export const ProductCreate = () => {
   const { message } = App.useApp();
   const { formProps, saveButtonProps, form, onFinish } = useForm<Product, HttpError, Values>({
     action: "create",
+    successNotification: (res) => ({ type: "success", message: `Товар создан, артикул ${res?.data.sku}` }),
     onMutationSuccess: ({ data }) => {
       const err = (data as { imageError?: string }).imageError;
       if (err) message.warning(`Товар создан, но фото не загружены: ${err}`);
@@ -338,7 +350,8 @@ export const ProductCreate = () => {
         }}
         form={form}
         onSubmit={(v) => onFinish(toProduct(v))}
-        focusSku={!!prefill.name} // name is there: next required field
+        focusSku={!!prefill.name} // name is there: next field
+        create
       />
     </Create>
   );

@@ -42,3 +42,9 @@ export const catPath = (cats: Category[], id: string | null | undefined) => {
 
 /** TreeSelect data: every category selectable. */
 export const categoryTreeData = (cats: Category[]) => buildTree(cats, (c) => ({ value: c.id, title: c.name }));
+
+/** Prefix the server uses for a generated Артикул: the category's own, else the nearest ancestor's, else ART. */
+export const skuPrefixOf = (cats: Category[], id: string | null | undefined): string => {
+  for (let c = cats.find((x) => x.id === id); c; c = cats.find((x) => x.id === c!.parentId)) if (c.skuPrefix) return c.skuPrefix;
+  return "ART";
+};
