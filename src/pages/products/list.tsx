@@ -3,7 +3,7 @@ import { useCreate, useList, useUpdateMany, type CrudFilter, type HttpError } fr
 import { EyeInvisibleOutlined, EyeOutlined, FolderOutlined } from "@ant-design/icons";
 import { Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, TreeSelect, Typography, type InputRef } from "antd";
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useCan } from "../../providers/auth";
 import type { Category, Product } from "../../types";
 import { tenge } from "../../lib/format";
@@ -78,6 +78,15 @@ export const ProductList = () => {
   const [moveTo, setMoveTo] = useState<string>();
   const { mutate: updateMany, mutation: bulk } = useUpdateMany<Product>();
   const canWrite = useCan("catalog.write");
+  const navigate = useNavigate();
+  // No mouse (touch screens): dblclick is unreliable there, so a single tap opens the product.
+  const touch = window.matchMedia("(hover: none)").matches;
+  const openProduct = (id: string, newTab = false) => {
+    const url = `/products/${id}/edit`;
+    window.getSelection()?.removeAllRanges(); // drop the word the double click selected
+    if (newTab) window.open(url, "_blank");
+    else navigate(url);
+  };
 
   const apply = (next: { q?: string; categoryId?: string | null; hidden?: Hidden }) => {
     const s = { q, categoryId, hidden, ...next };
@@ -176,6 +185,16 @@ export const ProductList = () => {
           {
             title: "Товар",
             dataIndex: "name",
+            // Double click (Ctrl/Cmd: new tab), Enter when focused, or a tap on touch screens opens the product.
+            // A single mouse click does nothing, so the name and артикул stay selectable.
+            onCell: (p) => ({
+              tabIndex: 0,
+              title: "Двойной клик — открыть товар",
+              style: { cursor: "pointer" },
+              onDoubleClick: (e) => openProduct(p.id, e.ctrlKey || e.metaKey),
+              onClick: touch ? () => openProduct(p.id) : undefined,
+              onKeyDown: (e) => e.key === "Enter" && e.target === e.currentTarget && openProduct(p.id),
+            }),
             render: (name, p) => (
               <Space direction="vertical" size={0}>
                 <Typography.Text strong>{name}</Typography.Text>
