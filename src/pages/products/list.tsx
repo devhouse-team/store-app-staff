@@ -1,15 +1,64 @@
 import { DeleteButton, EditButton, List, useTable } from "@refinedev/antd";
-import { useList, useUpdateMany, type CrudFilter } from "@refinedev/core";
+import { useCreate, useList, useUpdateMany, type CrudFilter, type HttpError } from "@refinedev/core";
 import { EyeInvisibleOutlined, EyeOutlined, FolderOutlined } from "@ant-design/icons";
-import { Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, TreeSelect, Typography } from "antd";
-import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
+import { Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, TreeSelect, Typography, type InputRef } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useCan } from "../../providers/auth";
 import type { Category, Product } from "../../types";
 import { tenge } from "../../lib/format";
 import { catPath, categoryTreeData } from "../categories/tree";
 import { VISIBILITY } from "./packs";
 
 type Hidden = "all" | "visible" | "hidden";
+
+// Empty row under the filtered list: name + артикул, Enter creates the product in the filtered category.
+// No packs → no price → created hidden; the app's catalog skips it anyway, but its product card needs a pack.
+const QuickAdd = ({ categoryId }: { categoryId: string }) => {
+  const { mutate, mutation } = useCreate<Product>();
+  const [name, setName] = useState("");
+  const [sku, setSku] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [made, setMade] = useState<Product[]>([]);
+  const nameRef = useRef<InputRef>(null);
+  const submit = () => {
+    if (mutation.isPending) return;
+    if (!name.trim() || !sku.trim()) return setError("Укажите название и артикул");
+    setError(null);
+    mutate(
+      {
+        resource: "products",
+        values: { name: name.trim(), sku: sku.trim(), categoryId, hidden: true, packs: [] },
+        successNotification: false,
+        errorNotification: false,
+      },
+      {
+        onSuccess: ({ data }) => (setMade((m) => [data, ...m]), setName(""), setSku(""), nameRef.current?.focus()),
+        onError: (e: HttpError) => setError(e.message), // e.g. 409 «Артикул, штрихкод или внешний код уже заняты»
+      },
+    );
+  };
+  const onKeyDown = (e: React.KeyboardEvent) => e.key === "Enter" && submit();
+  return (
+    <Space direction="vertical" size={4} style={{ width: "100%" }}>
+      <Space wrap>
+        <Input ref={nameRef} aria-label="Название нового товара" placeholder="Новый товар: название" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onKeyDown} maxLength={200} style={{ width: 280, maxWidth: "100%" }} status={error ? "error" : undefined} />
+        <Input aria-label="Артикул нового товара" placeholder="Артикул" value={sku} onChange={(e) => setSku(e.target.value)} onKeyDown={onKeyDown} maxLength={64} style={{ width: 140 }} status={error ? "error" : undefined} />
+        <Button onClick={submit} loading={mutation.isPending}>Добавить</Button>
+        <Typography.Text type="secondary">Enter — добавить. Товар создаётся скрытым, без цены.</Typography.Text>
+      </Space>
+      {error && <Typography.Text type="danger" role="alert">{error}</Typography.Text>}
+      {made.length > 0 && (
+        <Typography.Text type="secondary">
+          Добавлены, нужна цена:{" "}
+          {made.map((p, i) => (
+            <span key={p.id}>{i > 0 && ", "}<Link to={`/products/${p.id}/edit`}>{p.name}</Link></span>
+          ))}
+        </Typography.Text>
+      )}
+    </Space>
+  );
+};
 
 export const ProductList = () => {
   const { result: catRes } = useList<Category>({ resource: "categories", pagination: { mode: "off" } });
@@ -28,6 +77,7 @@ export const ProductList = () => {
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveTo, setMoveTo] = useState<string>();
   const { mutate: updateMany, mutation: bulk } = useUpdateMany<Product>();
+  const canWrite = useCan("catalog.write");
 
   const apply = (next: { q?: string; categoryId?: string | null; hidden?: Hidden }) => {
     const s = { q, categoryId, hidden, ...next };
@@ -113,6 +163,15 @@ export const ProductList = () => {
         scroll={{ x: true }}
         rowSelection={{ selectedRowKeys: selected, onChange: setSelected, preserveSelectedRowKeys: true }}
         locale={{ emptyText: "Товары не найдены" }}
+        summary={() =>
+          categoryId && canWrite ? (
+            <Table.Summary.Row>
+              <Table.Summary.Cell index={0} colSpan={6}>
+                <QuickAdd key={categoryId} categoryId={categoryId} />
+              </Table.Summary.Cell>
+            </Table.Summary.Row>
+          ) : null
+        }
         columns={[
           {
             title: "Товар",
@@ -139,6 +198,7 @@ export const ProductList = () => {
             dataIndex: "packs",
             render: (packs: Product["packs"]) => (
               <Space direction="vertical" size={0}>
+                {!packs.length && <Tag color="red">нет цены</Tag>}
                 {packs.map((p) => (
                   <span key={p.id} style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
                     {p.label} · {p.retailPrice != null && `розн. ${tenge(p.retailPrice)}`}
