@@ -1,4 +1,4 @@
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { ArrowLeftOutlined, DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import { App, Button, Image, Space, Tag, Typography, Upload } from "antd";
 import { useEffect, useState } from "react";
 import type { ProductImage } from "../types";
@@ -19,19 +19,33 @@ const useSrc = (i: Item) => {
   return src;
 };
 
-const Thumb = ({ item, cover, alt, onRemove }: { item: Item; cover: boolean; alt: string; onRemove: () => void }) => (
-  <Space direction="vertical" size={2} align="center">
-    <Image src={useSrc(item)} width={96} height={96} style={{ objectFit: "cover" }} alt={alt} />
+type ThumbProps = { item: Item; cover: boolean; alt: string; onRemove: () => void; onLeft: () => void; drag: React.HTMLAttributes<HTMLDivElement> };
+const Thumb = ({ item, cover, alt, onRemove, onLeft, drag }: ThumbProps) => (
+  <div {...drag} draggable style={{ cursor: "grab", display: "flex", flexDirection: "column", alignItems: "center", gap: 2, ...drag.style }}>
+    <Image src={useSrc(item)} width={96} height={96} style={{ objectFit: "cover" }} alt={alt} preview={false} draggable={false} />
     <Space size={4}>
-      {cover ? <Tag color="green" bordered={false}>Обложка</Tag> : null}
+      {cover ? (
+        <Tag color="green" bordered={false}>Обложка</Tag>
+      ) : (
+        // keyboard path for the same reorder as drag-and-drop
+        <Button size="small" type="text" icon={<ArrowLeftOutlined />} aria-label={`Переместить левее: ${alt}`} title="Левее" onClick={onLeft} />
+      )}
       <Button size="small" type="text" danger icon={<DeleteOutlined />} aria-label={`Удалить: ${alt}`} onClick={onRemove} />
     </Space>
-  </Space>
+  </div>
 );
 
-/** Several photos: kept ones ({key,url}) and newly picked Files, saved by the data provider. The first is the cover. */
+const move = <T,>(a: T[], from: number, to: number) => {
+  const b = [...a];
+  b.splice(to, 0, ...b.splice(from, 1));
+  return b;
+};
+
+/** Several photos: kept ones ({key,url}) and newly picked Files, saved by the data provider. The first is the cover.
+ *  Drag a thumbnail (or use its ← button) to reorder. */
 export const ImagesField = ({ value = [], onChange, maxMb, hint, alt }: Props) => {
   const { message } = App.useApp();
+  const [dragged, setDragged] = useState<number | null>(null);
   return (
     <Space direction="vertical" size={8}>
       <Space wrap align="start">
@@ -42,6 +56,14 @@ export const ImagesField = ({ value = [], onChange, maxMb, hint, alt }: Props) =
             cover={i === 0}
             alt={`${alt} ${i + 1}`}
             onRemove={() => onChange?.(value.filter((x) => x !== item))}
+            onLeft={() => onChange?.(move(value, i, i - 1))}
+            drag={{
+              onDragStart: (e) => ((e.dataTransfer.effectAllowed = "move"), setDragged(i)),
+              onDragOver: (e) => dragged != null && e.preventDefault(),
+              onDrop: (e) => (e.preventDefault(), dragged != null && dragged !== i && onChange?.(move(value, dragged, i)), setDragged(null)),
+              onDragEnd: () => setDragged(null),
+              style: { opacity: dragged === i ? 0.4 : 1 },
+            }}
           />
         ))}
         <Upload

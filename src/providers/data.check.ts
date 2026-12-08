@@ -9,7 +9,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const specPath = resolve(here, "../../../backend/backend/openapi.json");
+const specPath = process.env.OPENAPI_JSON ?? resolve(here, "../../../backend/backend/openapi.json"); // override: check against a freshly exported spec
 const spec = existsSync(specPath) ? JSON.parse(readFileSync(specPath, "utf8")) : null;
 if (!spec) console.warn(`data.check: ${specPath} not found — contract validation skipped`);
 
@@ -53,7 +53,8 @@ globalThis.fetch = (async (input: string | URL, init: RequestInit = {}) => {
   const key = `${method} ${url.pathname}`;
   const hit = Object.keys(routes).find((k) => k === key) ?? Object.keys(routes).find((k) => new RegExp(`^${k}$`).test(key));
   if (!hit) return new Response(JSON.stringify({ error: { code: "not_found", message: "Не найдено", details: {} } }), { status: 404, headers: { "content-type": "application/json" } });
-  const r = routes[hit] as any;
+  const r0 = routes[hit] as any;
+  const r = typeof r0 === "function" ? r0() : r0; // a function stub answers per call (e.g. growing image lists)
   if (r?.__status) return new Response(JSON.stringify(r.body), { status: r.__status, headers: { "content-type": "application/json" } });
   return new Response(r == null ? null : JSON.stringify(r), { status: r == null ? 204 : 200, headers: { "content-type": "application/json" } });
 }) as typeof fetch;
@@ -125,13 +126,25 @@ reset({ ...routes });
 await dp.create({ resource: "products", variables: { sku: "S2", name: "Х", categoryId: "2", baseUnit: "шт", packs: [packV(undefined, "шт")] } });
 assert.equal((calls[0].body as any).packs[0].name, "шт");
 reset({ ...routes });
-// several photos: drop one kept photo, append two new Files in order; nothing else deleted
+// several photos: the stubs keep a server-side image list (POST appends, DELETE removes, PUT reorders)
 const img = (key: string) => ({ key, thumb: `http://h/${key}.jpg`, detail: `http://h/${key}-d.jpg` });
 const withImgs = { ...product, images: [img("a"), img("b")] };
-reset({ ...routes, "GET /api/v1/admin/catalog/products/3": withImgs, "DELETE /api/v1/admin/catalog/products/3/images": withImgs, "POST /api/v1/admin/catalog/products/3/images": withImgs });
+let server: string[] = [];
+const photoRoutes = (start: string[]) => (
+  (server = [...start]),
+  {
+    ...routes,
+    "GET /api/v1/admin/catalog/products/3": () => ({ ...product, images: server.map(img) }),
+    "DELETE /api/v1/admin/catalog/products/3/images": () => ((server = server.filter((k) => k !== calls.at(-1)!.query.key)), { ...product, images: server.map(img) }),
+    "POST /api/v1/admin/catalog/products/3/images": () => ((server = [...server, `n${server.length}`]), { ...product, images: server.map(img) }),
+    "PUT /api/v1/admin/catalog/products/3/images/order": () => ((server = (calls.at(-1)!.body as any).keys), { ...product, images: server.map(img) }),
+  }
+);
+reset(photoRoutes(["a", "b"]));
 const one = await dp.getOne({ resource: "products", id: "3" });
 assert.deepEqual((one.data as any).images, [{ key: "a", url: "http://h/a.jpg" }, { key: "b", url: "http://h/b.jpg" }]);
 assert.equal((one.data as any).imageUrl, "http://h/a.jpg");
+// drop one kept photo, append two new Files in order: nothing else deleted, order already right → no PUT
 calls.length = 0;
 const f1 = new File([new Uint8Array(1)], "1.png", { type: "image/png" }), f2 = new File([new Uint8Array(1)], "2.png", { type: "image/png" });
 await dp.update({ resource: "products", id: "3", variables: { images: [{ key: "b", url: "x" }, f1, f2] } });
@@ -140,7 +153,19 @@ assert.deepEqual(calls.map((c) => `${c.method} ${c.path}${c.query.key ? `?key=${
   "DELETE /api/v1/admin/catalog/products/3/images?key=a", "POST /api/v1/admin/catalog/products/3/images", "POST /api/v1/admin/catalog/products/3/images",
 ]);
 assert.equal(((calls[3].body as FormData).get("file") as File).name, "1.png");
-reset({ ...routes });
+// new upload placed first → PUT /order with the server key the upload got
+reset(photoRoutes(["a", "b"]));
+const res = await dp.update({ resource: "products", id: "3", variables: { images: [f1, { key: "b", url: "x" }] } });
+assert.deepEqual(calls.at(-1)!.body, { keys: ["n1", "b"] });
+assert.equal((res.data as any).imageUrl, "http://h/n1.jpg");
+// pure reorder of kept photos → only the PUT
+reset(photoRoutes(["a", "b"]));
+await dp.update({ resource: "products", id: "3", variables: { images: [{ key: "b", url: "x" }, { key: "a", url: "x" }] } });
+assert.deepEqual(calls.filter((c) => c.method !== "GET").map((c) => [c.method, c.body]), [["PUT", { keys: ["b", "a"] }]]);
+reset(photoRoutes(["a", "b"]));
+await dp.update({ resource: "products", id: "3", variables: { images: [{ key: "a", url: "x" }, { key: "b", url: "x" }] } });
+assert.ok(!calls.some((c) => c.method !== "GET"), "unchanged order sends nothing");
+reset({ ...routes, "GET /api/v1/admin/catalog/products/3": withImgs });
 await dp.updateMany!({ resource: "products", ids: ["3"], variables: { categoryId: "4" } });
 assert.deepEqual(calls[0].body, { ids: [3], action: "set_category", category_id: 4 });
 

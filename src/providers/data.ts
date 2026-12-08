@@ -514,20 +514,24 @@ export const receiptApi = {
     api<J>("GET", `/admin/catalog/products/by-barcode/${encodeURIComponent(code.trim())}`).then((p) => resources.products.toUi(p) as Product),
 };
 
-/** v.images: kept photos ({key}) and new Files. Deletes the dropped ones, then appends the Files in order. */
-// ponytail: no reorder endpoint, so the server's order stands (cover = oldest kept); a failed upload mid-list
-// leaves the earlier ones saved and the retry re-uploads them.
+/** v.images: kept photos ({key}) and new Files, in the wanted order (first = cover).
+ *  Deletes the dropped ones, uploads the Files (the server appends), then sets the order if it differs. */
+// ponytail: a failed upload mid-list leaves the earlier ones saved and the retry re-uploads them.
 const syncImages = async (p: J, v: Vars) => {
   if (!v.images) return p;
   const path = `/admin/catalog/products/${p.id}/images`;
   const keep = new Set(v.images.filter((i: unknown) => !(i instanceof File)).map((i: J) => i.key));
   for (const i of p.images ?? []) if (!keep.has(i.key)) p = await api<J>("DELETE", path, { query: { key: i.key } });
-  for (const f of v.images)
-    if (f instanceof File) {
+  const keys: string[] = [];
+  for (const i of v.images)
+    if (i instanceof File) {
       const form = new FormData();
-      form.append("file", f);
+      form.append("file", i);
       p = await api<J>("POST", path, { body: form });
-    }
+      keys.push(p.images.at(-1).key);
+    } else keys.push(i.key);
+  if (keys.join("\n") !== (p.images ?? []).map((i: J) => i.key).join("\n"))
+    p = await api<J>("PUT", `${path}/order`, { body: { keys } }); // 409 «Порядок фото устарел…» if someone else changed them
   return p;
 };
 
