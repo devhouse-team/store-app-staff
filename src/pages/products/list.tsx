@@ -1,64 +1,17 @@
 import { DeleteButton, EditButton, List, useTable } from "@refinedev/antd";
-import { useCreate, useList, useUpdateMany, type CrudFilter, type HttpError } from "@refinedev/core";
+import { useList, useUpdateMany, type CrudFilter } from "@refinedev/core";
 import { EyeInvisibleOutlined, EyeOutlined, FolderOutlined } from "@ant-design/icons";
-import { Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, TreeSelect, Typography, type InputRef } from "antd";
-import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { Button, Form, Input, Modal, Select, Space, Table, Tag, Tooltip, TreeSelect, Typography } from "antd";
+import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { useCan } from "../../providers/auth";
 import type { Category, Product } from "../../types";
 import { tenge } from "../../lib/format";
 import { catPath, categoryTreeData } from "../categories/tree";
 import { VISIBILITY } from "./packs";
+import { QuickCreateBody, QuickCreateContext } from "./ProductQuickCreateRow";
 
 type Hidden = "all" | "visible" | "hidden";
-
-// Empty row under the filtered list: name + артикул, Enter creates the product in the filtered category.
-// No packs → no price → created hidden; the app's catalog skips it anyway, but its product card needs a pack.
-const QuickAdd = ({ categoryId }: { categoryId: string }) => {
-  const { mutate, mutation } = useCreate<Product>();
-  const [name, setName] = useState("");
-  const [sku, setSku] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [made, setMade] = useState<Product[]>([]);
-  const nameRef = useRef<InputRef>(null);
-  const submit = () => {
-    if (mutation.isPending) return;
-    if (!name.trim() || !sku.trim()) return setError("Укажите название и артикул");
-    setError(null);
-    mutate(
-      {
-        resource: "products",
-        values: { name: name.trim(), sku: sku.trim(), categoryId, hidden: true, packs: [] },
-        successNotification: false,
-        errorNotification: false,
-      },
-      {
-        onSuccess: ({ data }) => (setMade((m) => [data, ...m]), setName(""), setSku(""), nameRef.current?.focus()),
-        onError: (e: HttpError) => setError(e.message), // e.g. 409 «Артикул, штрихкод или внешний код уже заняты»
-      },
-    );
-  };
-  const onKeyDown = (e: React.KeyboardEvent) => e.key === "Enter" && submit();
-  return (
-    <Space direction="vertical" size={4} style={{ width: "100%" }}>
-      <Space wrap>
-        <Input ref={nameRef} aria-label="Название нового товара" placeholder="Новый товар: название" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={onKeyDown} maxLength={200} style={{ width: 280, maxWidth: "100%" }} status={error ? "error" : undefined} />
-        <Input aria-label="Артикул нового товара" placeholder="Артикул" value={sku} onChange={(e) => setSku(e.target.value)} onKeyDown={onKeyDown} maxLength={64} style={{ width: 140 }} status={error ? "error" : undefined} />
-        <Button onClick={submit} loading={mutation.isPending}>Добавить</Button>
-        <Typography.Text type="secondary">Enter — добавить. Товар создаётся скрытым, без цены.</Typography.Text>
-      </Space>
-      {error && <Typography.Text type="danger" role="alert">{error}</Typography.Text>}
-      {made.length > 0 && (
-        <Typography.Text type="secondary">
-          Добавлены, нужна цена:{" "}
-          {made.map((p, i) => (
-            <span key={p.id}>{i > 0 && ", "}<Link to={`/products/${p.id}/edit`}>{p.name}</Link></span>
-          ))}
-        </Typography.Text>
-      )}
-    </Space>
-  );
-};
 
 export const ProductList = () => {
   const { result: catRes } = useList<Category>({ resource: "categories", pagination: { mode: "off" } });
@@ -165,107 +118,103 @@ export const ProductList = () => {
         </Space>
       )}
 
-      <Table
-        {...tableProps}
-        rowKey="id"
-        size="small"
-        scroll={{ x: true }}
-        rowSelection={{ selectedRowKeys: selected, onChange: setSelected, preserveSelectedRowKeys: true }}
-        locale={{ emptyText: "Товары не найдены" }}
-        summary={() =>
-          categoryId && canWrite ? (
-            <Table.Summary.Row>
-              <Table.Summary.Cell index={0} colSpan={6}>
-                <QuickAdd key={categoryId} categoryId={categoryId} />
-              </Table.Summary.Cell>
-            </Table.Summary.Row>
-          ) : null
-        }
-        columns={[
-          {
-            title: "Товар",
-            dataIndex: "name",
-            // Double click (Ctrl/Cmd: new tab), Enter when focused, or a tap on touch screens opens the product.
-            // A single mouse click does nothing, so the name and артикул stay selectable.
-            onCell: (p) => ({
-              tabIndex: 0,
-              title: "Двойной клик — открыть товар",
-              style: { cursor: "pointer" },
-              onDoubleClick: (e) => openProduct(p.id, e.ctrlKey || e.metaKey),
-              onClick: touch ? () => openProduct(p.id) : undefined,
-              onKeyDown: (e) => e.key === "Enter" && e.target === e.currentTarget && openProduct(p.id),
-            }),
-            render: (name, p) => (
-              <Space direction="vertical" size={0}>
-                <Typography.Text strong>{name}</Typography.Text>
-                <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
-                  {[p.sku, p.barcode, p.brand].filter(Boolean).join(" · ")}
-                </Typography.Text>
-              </Space>
-            ),
-          },
-          {
-            title: "Категория",
-            dataIndex: "categoryId",
-            render: (id) => {
-              const path = catPath(cats, id);
-              return path ? <Tooltip title={path}><span style={{ whiteSpace: "nowrap" }}>{path.split(" / ").pop()}</span></Tooltip> : "—";
+      <QuickCreateContext.Provider
+        value={{ show: canWrite && !tableProps.loading, empty: !tableProps.dataSource?.length, categoryId, columns: 6 }}
+      >
+        <Table
+          {...tableProps}
+          rowKey="id"
+          size="small"
+          scroll={{ x: true }}
+          rowSelection={{ selectedRowKeys: selected, onChange: setSelected, preserveSelectedRowKeys: true }}
+          locale={{ emptyText: "Товары не найдены" }}
+          components={{ body: { wrapper: QuickCreateBody } }}
+          columns={[
+            {
+              title: "Товар",
+              dataIndex: "name",
+              // Double click (Ctrl/Cmd: new tab), Enter when focused, or a tap on touch screens opens the product.
+              // A single mouse click does nothing, so the name and артикул stay selectable.
+              onCell: (p) => ({
+                tabIndex: 0,
+                title: "Двойной клик — открыть товар",
+                style: { cursor: "pointer" },
+                onDoubleClick: (e) => openProduct(p.id, e.ctrlKey || e.metaKey),
+                onClick: touch ? () => openProduct(p.id) : undefined,
+                onKeyDown: (e) => e.key === "Enter" && e.target === e.currentTarget && openProduct(p.id),
+              }),
+              render: (name, p) => (
+                <Space direction="vertical" size={0}>
+                  <Typography.Text strong>{name}</Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                    {[p.sku, p.barcode, p.brand].filter(Boolean).join(" · ")}
+                  </Typography.Text>
+                </Space>
+              ),
             },
-          },
-          {
-            title: "Фасовки",
-            dataIndex: "packs",
-            render: (packs: Product["packs"]) => (
-              <Space direction="vertical" size={0}>
-                {!packs.length && <Tag color="red">нет цены</Tag>}
-                {packs.map((p) => (
-                  <span key={p.id} style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
-                    {p.label} · {p.retailPrice != null && `розн. ${tenge(p.retailPrice)}`}
-                    {p.retailPrice != null && p.wholesalePrice != null && " · "}
-                    {p.wholesalePrice != null && `опт ${tenge(p.wholesalePrice)}`}{" "}
-                    <Tag bordered={false}>{VISIBILITY[p.visibility]}</Tag>
-                  </span>
-                ))}
-              </Space>
-            ),
-          },
-          {
-            title: "Признаки",
-            key: "flags",
-            render: (_, p) => (
-              <Space size={[0, 4]} wrap>
-                {p.isWeighed && <Tag color="blue">весовой</Tag>}
-                {p.isPerishable && <Tag color="orange">скоропорт</Tag>}
-                {p.preorderAllowed && <Tag color="gold">предзаказ</Tag>}
-                {p.hidden && <Tag icon={<EyeInvisibleOutlined />}>скрыт</Tag>}
-              </Space>
-            ),
-          },
-          {
-            title: "Действия",
-            key: "actions",
-            fixed: "right",
-            render: (_, p) => (
-              <Space>
-                <Tooltip title="Изменить">
-                  <EditButton hideText size="small" recordItemId={p.id} aria-label="Изменить" />
-                </Tooltip>
-                <Tooltip title="Удалить">
-                  <DeleteButton
-                    hideText
-                    size="small"
-                    recordItemId={p.id}
-                    aria-label="Удалить"
-                    confirmTitle={`Удалить «${p.name}»?`}
-                    confirmOkText="Удалить"
-                    confirmCancelText="Отмена"
-                  />
-                </Tooltip>
-              </Space>
-            ),
-          },
-        ]}
-      />
+            {
+              title: "Категория",
+              dataIndex: "categoryId",
+              render: (id) => {
+                const path = catPath(cats, id);
+                return path ? <Tooltip title={path}><span style={{ whiteSpace: "nowrap" }}>{path.split(" / ").pop()}</span></Tooltip> : "—";
+              },
+            },
+            {
+              title: "Фасовки",
+              dataIndex: "packs",
+              render: (packs: Product["packs"]) => (
+                <Space direction="vertical" size={0}>
+                  {!packs.length && <Tag color="red">нет цены</Tag>}
+                  {packs.map((p) => (
+                    <span key={p.id} style={{ whiteSpace: "nowrap", fontVariantNumeric: "tabular-nums" }}>
+                      {p.label} · {p.retailPrice != null && `розн. ${tenge(p.retailPrice)}`}
+                      {p.retailPrice != null && p.wholesalePrice != null && " · "}
+                      {p.wholesalePrice != null && `опт ${tenge(p.wholesalePrice)}`}{" "}
+                      <Tag bordered={false}>{VISIBILITY[p.visibility]}</Tag>
+                    </span>
+                  ))}
+                </Space>
+              ),
+            },
+            {
+              title: "Признаки",
+              key: "flags",
+              render: (_, p) => (
+                <Space size={[0, 4]} wrap>
+                  {p.isWeighed && <Tag color="blue">весовой</Tag>}
+                  {p.isPerishable && <Tag color="orange">скоропорт</Tag>}
+                  {p.preorderAllowed && <Tag color="gold">предзаказ</Tag>}
+                  {p.hidden && <Tag icon={<EyeInvisibleOutlined />}>скрыт</Tag>}
+                </Space>
+              ),
+            },
+            {
+              title: "Действия",
+              key: "actions",
+              fixed: "right",
+              render: (_, p) => (
+                <Space>
+                  <Tooltip title="Изменить">
+                    <EditButton hideText size="small" recordItemId={p.id} aria-label="Изменить" />
+                  </Tooltip>
+                  <Tooltip title="Удалить">
+                    <DeleteButton
+                      hideText
+                      size="small"
+                      recordItemId={p.id}
+                      aria-label="Удалить"
+                      confirmTitle={`Удалить «${p.name}»?`}
+                      confirmOkText="Удалить"
+                      confirmCancelText="Отмена"
+                    />
+                  </Tooltip>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      </QuickCreateContext.Provider>
 
       <Modal
         title={`Изменить категорию (${selected.length})`}

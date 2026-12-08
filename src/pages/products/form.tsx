@@ -1,5 +1,7 @@
 import { Create, Edit, useForm } from "@refinedev/antd";
-import { useList, type HttpError } from "@refinedev/core";
+import { useList, useWarnAboutChange, type HttpError } from "@refinedev/core";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router";
 import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
 import {
   App,
@@ -174,10 +176,12 @@ const ProductForm = ({
   formProps,
   form,
   onSubmit,
+  focusSku,
 }: {
   formProps: FormProps<Values>;
   form: FormInstance<Values>;
   onSubmit: (v: Values) => void;
+  focusSku?: boolean;
 }) => {
   const { result } = useList<Category>({ resource: "categories", pagination: { mode: "off" } });
   const isWeighed = Form.useWatch("isWeighed", form);
@@ -192,7 +196,7 @@ const ProductForm = ({
         </Col>
         <Col xs={24} sm={12} md={6}>
           <Form.Item label="Артикул" name="sku" rules={[{ required: true, whitespace: true, message: "Введите артикул" }]}>
-            <Input />
+            <Input autoFocus={focusSku} />
           </Form.Item>
         </Col>
         <Col xs={24} sm={12} md={6}>
@@ -310,15 +314,31 @@ export const ProductCreate = () => {
       if (err) message.warning(`Товар создан, но фото не загружены: ${err}`);
     },
   });
+  // Quick-create row on the list opens /products/create?name=…&category=…: prefill, then drop the query
+  // (replace) so reload/Back don't repeat it; the values live in the form from here on.
+  const [params, setParams] = useSearchParams();
+  const [prefill] = useState(() => ({ name: params.get("name")?.trim() || undefined, category: params.get("category") ?? undefined }));
+  const { setWarnWhen } = useWarnAboutChange();
+  const { result: cats } = useList<Category>({ resource: "categories", pagination: { mode: "off" } }); // same query as the form's
+  useEffect(() => {
+    if (!prefill.name && !prefill.category) return;
+    setParams({}, { replace: true });
+    if (prefill.name) setWarnWhen(true); // the name counts as an unsaved change
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on arrival
+  const catKnown = !!prefill.category && cats.data.some((c) => c.id === prefill.category); // unknown id → ignored silently
+  useEffect(() => {
+    if (catKnown) form.setFieldValue("categoryId", prefill.category);
+  }, [catKnown, prefill.category, form]); // once, when the categories arrive
   return (
     <Create saveButtonProps={{ ...saveButtonProps, children: "Сохранить" }} title="Новый товар">
       <ProductForm
         formProps={{
           ...formProps,
-          initialValues: { baseUnit: "шт", isWeighed: false, isPerishable: false, preorderAllowed: false, hidden: false, packs: [{ ...emptyPack }], images: [] },
+          initialValues: { name: prefill.name, baseUnit: "шт", isWeighed: false, isPerishable: false, preorderAllowed: false, hidden: false, packs: [{ ...emptyPack }], images: [] },
         }}
         form={form}
         onSubmit={(v) => onFinish(toProduct(v))}
+        focusSku={!!prefill.name} // name is there: next required field
       />
     </Create>
   );
