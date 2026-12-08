@@ -2,13 +2,13 @@ import { DeleteButton, List, useModalForm } from "@refinedev/antd";
 import { useList } from "@refinedev/core";
 import { DeleteOutlined, EditOutlined, PictureOutlined, PlusOutlined } from "@ant-design/icons";
 import { Link } from "react-router";
-import { App, Avatar, Button, Form, Input, Modal, Space, Table, Tooltip, TreeSelect } from "antd";
+import { App, Avatar, Button, Form, Input, Modal, Space, Table, Tooltip, TreeSelect, Typography } from "antd";
 import type { FormProps, ModalProps } from "antd";
 import { ImageField } from "../../components/ImageField";
 import type { Category, Product } from "../../types";
 import { MAX_DEPTH, buildTree, depthOf, descendantIds, heightOf } from "./tree";
 
-type Values = { name: string; parentId?: string | null; imageUrl?: string | File | null };
+type Values = { name: string; parentId?: string | null; skuPrefix?: string | null; imageUrl?: string | File | null };
 
 const CategoryModal = ({
   modalProps,
@@ -16,8 +16,10 @@ const CategoryModal = ({
   cats,
   editingId,
   title,
+  formName,
 }: {
   title: string;
+  formName: string;
   modalProps: ModalProps;
   formProps: FormProps<Values>;
   cats: Category[];
@@ -35,8 +37,9 @@ const CategoryModal = ({
     <Modal {...modalProps} title={title} okText={editingId ? "Сохранить" : "Создать"} cancelText="Отмена">
       <Form
         {...formProps}
+        name={formName} // both modals stay mounted: distinct field ids keep labels on their own inputs
         layout="vertical"
-        onFinish={(v) => formProps.onFinish?.({ name: v.name.trim(), parentId: v.parentId ?? null, imageUrl: v.imageUrl ?? null })}
+        onFinish={(v) => formProps.onFinish?.({ name: v.name.trim(), parentId: v.parentId ?? null, skuPrefix: v.skuPrefix?.trim() || null, imageUrl: v.imageUrl ?? null })}
       >
         <Form.Item label="Название" name="name" rules={[{ required: true, whitespace: true, message: "Введите название" }]}>
           <Input maxLength={80} />
@@ -47,6 +50,15 @@ const CategoryModal = ({
           extra={`Не более ${MAX_DEPTH} уровней вложенности. Пусто — категория верхнего уровня.`}
         >
           <TreeSelect treeData={treeData} allowClear treeDefaultExpandAll placeholder="Верхний уровень" />
+        </Form.Item>
+        <Form.Item
+          label="Префикс артикула"
+          name="skuPrefix"
+          normalize={(v?: string) => v?.toUpperCase()}
+          rules={[{ pattern: /^\s*[A-Z0-9]{2,6}\s*$/, message: "Префикс: 2–6 латинских букв или цифр" }]}
+          extra="2–6 латинских букв или цифр. Пусто — как у родительской категории, иначе ART"
+        >
+          <Input placeholder="MLK" maxLength={6} style={{ width: 140 }} autoComplete="off" />
         </Form.Item>
         <Form.Item label="Фото" name="imageUrl">
           <ImageField maxMb={10} alt="Фото категории" hint="JPEG, PNG или WebP, до 10 МБ. Показывается на плитке каталога в приложении. Сохраняется вместе с категорией." />
@@ -103,6 +115,12 @@ export const CategoryList = () => {
         columns={[
           { title: "Фото", key: "image", width: 56, render: (_, c) => <Avatar shape="square" size={32} src={c.imageUrl ?? undefined} icon={<PictureOutlined />} alt="" /> },
           { title: "Название", dataIndex: "name", render: (name, c) => <Link to={`/products?categoryId=${c.id}`}>{name}</Link> },
+          {
+            title: "Префикс",
+            key: "skuPrefix",
+            width: 90,
+            render: (_, c) => (c.skuPrefix ? <Typography.Text code>{c.skuPrefix}</Typography.Text> : <Typography.Text type="secondary">—</Typography.Text>),
+          },
           { title: "Уровень", key: "depth", width: 90, render: (_, c) => depthOf(cats, c.id) },
           { title: "Товаров", key: "count", width: 90, align: "right", render: (_, c) => <Link to={`/products?categoryId=${c.id}`}>{counts.get(c.id) ?? 0}</Link> },
           {
@@ -146,9 +164,10 @@ export const CategoryList = () => {
           },
         ]}
       />
-      <CategoryModal title="Новая категория" modalProps={create.modalProps} formProps={create.formProps} cats={cats} />
+      <CategoryModal title="Новая категория" formName="category-create" modalProps={create.modalProps} formProps={create.formProps} cats={cats} />
       <CategoryModal
         title="Изменить категорию"
+        formName="category-edit"
         modalProps={edit.modalProps}
         formProps={edit.formProps}
         cats={cats}

@@ -58,6 +58,11 @@ const PRODUCT_FIELDS: Record<string, [string, ((x: any) => unknown)?]> = {
   nutrition: ["nutrition", (x) => (x && Object.values(x).some((n) => n != null && n !== "") ? x : null)],
 };
 
+// sku_prefix: "" is a 422 on the server, so blank → null (= inherit from the parent, else ART).
+const CATEGORY_FIELDS: Record<string, [string, ((x: any) => unknown)?]> = {
+  name: ["name"], parentId: ["parent_id", iid], skuPrefix: ["sku_prefix", (x) => (typeof x === "string" && x.trim() ? x.trim().toUpperCase() : null)],
+};
+
 const orderItem = (i: J) => ({
   id: String(i.id), productId: sid(i.product_id), packId: sid(i.pack_id), name: i.name, packLabel: i.pack_name,
   unit: i.estimated ? "кг" : "шт", qty: num(i.quantity), actualQty: num(i.actual_weight), unitPrice: num(i.unit_price),
@@ -144,12 +149,12 @@ const resources: Record<string, Res> = {
   categories: {
     path: "/admin/catalog/categories",
     unpaged: true,
-    toUi: (c) => ({ id: String(c.id), name: c.name, parentId: sid(c.parent_id), imageUrl: c.image_url ?? null, imageError: c.imageError }),
-    toApi: (v) => rename(v, { name: ["name"], parentId: ["parent_id", iid] }), // never image_url (contract)
+    toUi: (c) => ({ id: String(c.id), name: c.name, parentId: sid(c.parent_id), skuPrefix: c.sku_prefix ?? null, imageUrl: c.image_url ?? null, imageError: c.imageError }),
+    toApi: (v) => rename(v, CATEGORY_FIELDS), // never image_url (contract)
     // No GET /categories/{id} in the API: read the row from the list.
     getOne: async (id) => (await api<J[]>("GET", "/admin/catalog/categories")).find((c) => String(c.id) === id) ?? null,
     create: async (v) => {
-      const c = await api<J>("POST", "/admin/catalog/categories", { body: rename(v, { name: ["name"], parentId: ["parent_id", iid] }) });
+      const c = await api<J>("POST", "/admin/catalog/categories", { body: rename(v, CATEGORY_FIELDS) });
       // The category already exists: an upload failure must not fail the create (retrying would duplicate it).
       try {
         return await syncCategoryImage(c, v);
@@ -158,7 +163,7 @@ const resources: Record<string, Res> = {
       }
     },
     update: async (id, v) => {
-      const c = await api<J>("PATCH", `/admin/catalog/categories/${id}`, { body: rename(v, { name: ["name"], parentId: ["parent_id", iid] }) });
+      const c = await api<J>("PATCH", `/admin/catalog/categories/${id}`, { body: rename(v, CATEGORY_FIELDS) });
       return syncCategoryImage(c, v);
     },
   },

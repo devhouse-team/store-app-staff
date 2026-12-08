@@ -30,6 +30,7 @@ export interface Category {
   id: string;
   name: string;
   parentId: string | null; // up to 3 levels
+  skuPrefix: string | null; // Артикул prefix for generated SKUs (MLK → MLK-00001); null = inherit
   imageUrl: string | null; // 400px thumb URL from the backend
 }
 
