@@ -110,11 +110,22 @@ export const CategoryList = () => {
         size="small"
         pagination={false}
         scroll={{ x: true }}
-        expandable={{ defaultExpandAllRows: true }}
+        expandable={{ defaultExpandAllRows: true, indentSize: 28 }}
         locale={{ emptyText: "Категорий пока нет" }}
         columns={[
-          { title: "Фото", key: "image", width: 56, render: (_, c) => <Avatar shape="square" size={32} src={c.imageUrl ?? undefined} icon={<PictureOutlined />} alt="" /> },
-          { title: "Название", dataIndex: "name", render: (name, c) => <Link to={`/products?categoryId=${c.id}`}>{name}</Link> },
+          {
+            // First column: the tree's expand icon and indent land here, so photo + name step right per level.
+            title: "Название",
+            dataIndex: "name",
+            render: (name, c) => (
+              <Space size={8}>
+                <Avatar shape="square" size={c.parentId ? 24 : 32} src={c.imageUrl ?? undefined} icon={<PictureOutlined />} alt="" />
+                <Link to={`/products?categoryId=${c.id}`} style={c.parentId ? undefined : { fontWeight: 600 }}>
+                  {name}
+                </Link>
+              </Space>
+            ),
+          },
           {
             title: "Префикс",
             key: "skuPrefix",
